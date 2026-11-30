@@ -1,0 +1,22 @@
+# Frontend dependencies & build artifacts
+frontend/node_modules/
+frontend/dist/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Keep the compiled panel bundle tracked so HACS / Marketplace installs work without building
+!custom_components/dawn_and_dusk_schedules/www/
+!custom_components/dawn_and_dusk_schedules/www/panel.js
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Dawn & Dusk Schedules",
+        "description": "Configure sidebar appearance and access permissions for non-admin users.",
+        "data": {
+          "panel_title": "Sidebar title",
+          "panel_icon": "Sidebar icon (mdi:...)",
+          "non_admin_permission": "Non-admin user permissions"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Dawn & Dusk Schedules is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Dawn & Dusk Schedules Options",
+        "data": {
+          "panel_title": "Sidebar title",
+          "panel_icon": "Sidebar icon (mdi:...)",
+          "non_admin_permission": "Non-admin user permissions"
+        }
+      }
+    }
+  }
+}

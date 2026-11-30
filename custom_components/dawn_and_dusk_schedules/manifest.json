@@ -1,0 +1,12 @@
+{
+  "domain": "dawn_and_dusk_schedules",
+  "name": "Dawn & Dusk Schedules",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["frontend", "panel_custom", "http", "sun"],
+  "documentation": "https://github.com/example/dawn_and_dusk_schedules",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "requirements": [],
+  "version": "0.1.0"
+}
