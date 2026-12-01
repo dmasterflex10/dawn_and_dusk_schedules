@@ -1,6 +1,5 @@
 /**
  * Centralized naming constants for the Dawn & Dusk Schedules frontend.
- * Updated automatically by scripts/rename-integration.mjs.
  */
 export const DEFAULT_DOMAIN = "dawn_and_dusk_schedules";
 export const PANEL_TAG = "dawn-and-dusk-schedules-panel";

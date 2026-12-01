@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from homeassistant.const import Platform
 
-# Centralized placeholder naming — updated automatically by scripts/rename-integration.mjs
+# Integration identity & panel naming
 DOMAIN = "dawn_and_dusk_schedules"
 INTEGRATION_NAME = "Dawn & Dusk Schedules"
 VERSION = "0.1.0"
