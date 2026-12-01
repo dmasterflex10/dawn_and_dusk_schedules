@@ -300,6 +300,7 @@ export function createMockHass() {
         non_admin_permission: settings.non_admin_permission,
         can_view: true,
         can_toggle: isAdmin || settings.non_admin_permission !== "view_only",
+        can_run: isAdmin || settings.non_admin_permission !== "view_only",
         can_edit: isAdmin || settings.non_admin_permission === "full",
         can_manage_settings: isAdmin,
       },
@@ -337,7 +338,13 @@ export function createMockHass() {
       "climate.main_thermostat": {
         entity_id: "climate.main_thermostat",
         state: "heat",
-        attributes: { friendly_name: "Main Thermostat" },
+        attributes: {
+          friendly_name: "Main Thermostat",
+          hvac_modes: ["heat", "cool", "heat_cool", "off"],
+          preset_modes: ["none", "frost", "eco", "comfort", "boost"],
+          preset_mode: "comfort",
+          temperature: 21,
+        },
       },
       "person.alex": {
         entity_id: "person.alex",
@@ -358,6 +365,13 @@ export function createMockHass() {
       if (type.endsWith("/preview_sun")) {
         const res = resolveMockTimeSpec(msg.time_spec as TimeSpec, dateStr);
         return { today: res, next: res } as T;
+      }
+      if (type.endsWith("/run_schedule")) {
+        return {
+          success: true,
+          error: null,
+          snapshot: buildSnapshot(),
+        } as T;
       }
       if (type.endsWith("/test_actions")) {
         return {

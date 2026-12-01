@@ -37,6 +37,7 @@ def get_user_permissions(is_admin: bool, non_admin_mode: str) -> dict[str, Any]:
             "non_admin_permission": non_admin_mode,
             "can_view": True,
             "can_toggle": True,
+            "can_run": True,
             "can_edit": True,
             "can_manage_settings": True,
         }
@@ -45,6 +46,7 @@ def get_user_permissions(is_admin: bool, non_admin_mode: str) -> dict[str, Any]:
         "non_admin_permission": non_admin_mode,
         "can_view": True,
         "can_toggle": non_admin_mode in (PERM_FULL, PERM_TOGGLE_ONLY),
+        "can_run": non_admin_mode in (PERM_FULL, PERM_TOGGLE_ONLY),
         "can_edit": non_admin_mode == PERM_FULL,
         "can_manage_settings": False,
     }
@@ -112,6 +114,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_delete)
     websocket_api.async_register_command(hass, ws_toggle)
     websocket_api.async_register_command(hass, ws_preview_sun)
+    websocket_api.async_register_command(hass, ws_run_schedule)
     websocket_api.async_register_command(hass, ws_test_actions)
     websocket_api.async_register_command(hass, ws_rename_entities)
     websocket_api.async_register_command(hass, ws_settings_update)
@@ -313,6 +316,41 @@ def ws_preview_sun(
     try:
         result = manager.preview_time_spec(msg["time_spec"], msg.get("weekdays"))
         connection.send_result(msg["id"], result)
+    except ValueError as exc:
+        connection.send_error(msg["id"], "invalid_format", str(exc))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/run_schedule",
+        vol.Required("schedule_id"): str,
+        vol.Required("phase"): vol.In(("start", "end")),
+    }
+)
+@websocket_api.async_response
+async def ws_run_schedule(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    perms = _get_permissions_for_connection(hass, connection)
+    if not perms["can_run"]:
+        connection.send_error(
+            msg["id"],
+            "unauthorized",
+            "Running schedule actions requires toggle or full permission.",
+        )
+        return
+
+    _entry, manager = _get_entry_and_manager(hass)
+    try:
+        result = await manager.async_run_schedule_phase(
+            msg["schedule_id"], msg["phase"]
+        )
+        result["snapshot"] = _build_full_payload(hass, connection)
+        connection.send_result(msg["id"], result)
+    except KeyError as exc:
+        connection.send_error(msg["id"], "not_found", str(exc))
     except ValueError as exc:
         connection.send_error(msg["id"], "invalid_format", str(exc))
 

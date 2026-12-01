@@ -139,6 +139,37 @@ class TestConditions(unittest.TestCase):
         )
         self.assertEqual(without_attrs.attributes, {})
 
+    def test_state_condition_with_climate_preset_mode(self) -> None:
+        self.hass.states.set("climate.vtherm", "heat", {"preset_mode": "comfort"})
+        cond_comfort = [
+            ConditionSpec(
+                type="state",
+                entity_id="climate.vtherm",
+                state="heat",
+                attributes={"preset_mode": "comfort"},
+            )
+        ]
+        self.assertTrue(evaluate_conditions(cond_comfort, "all", self.hass))
+
+        self.hass.states.set("climate.vtherm", "heat", {"preset_mode": "eco"})
+        self.assertFalse(evaluate_conditions(cond_comfort, "all", self.hass))
+
+        # Preset "none" matches both None and "none"
+        cond_none = [
+            ConditionSpec(
+                type="state",
+                entity_id="climate.vtherm",
+                state="heat",
+                attributes={"preset_mode": "none"},
+            )
+        ]
+        self.hass.states.set("climate.vtherm", "heat", {"preset_mode": None})
+        self.assertTrue(evaluate_conditions(cond_none, "all", self.hass))
+        self.hass.states.set("climate.vtherm", "heat", {"preset_mode": "none"})
+        self.assertTrue(evaluate_conditions(cond_none, "all", self.hass))
+        self.hass.states.set("climate.vtherm", "heat", {"preset_mode": "boost"})
+        self.assertFalse(evaluate_conditions(cond_none, "all", self.hass))
+
 
 if __name__ == "__main__":
     unittest.main()

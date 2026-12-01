@@ -769,23 +769,45 @@ class ScheduleManager:
 
         errors: list[str] = []
         for action in actions:
-            domain, service = action.service.split(".", 1)
-            try:
-                await self.hass.services.async_call(
-                    domain,
-                    service,
-                    dict(action.data),
-                    target=dict(action.target) if action.target else None,
-                    blocking=True,
-                )
-            except Exception as exc:
-                _LOGGER.warning(
-                    "Schedule '%s' failed calling %s: %s",
-                    schedule_name,
-                    action.service,
-                    exc,
-                )
-                errors.append(f"{action.service}: {exc}")
+            target = dict(action.target) if action.target else None
+            if (
+                action.service == "climate.set_preset_mode"
+                and action.data.get("hvac_mode")
+            ):
+                preset_data = dict(action.data)
+                hvac_mode = str(preset_data.pop("hvac_mode"))
+                if hvac_mode == "off":
+                    calls = [
+                        ("climate", "set_preset_mode", preset_data),
+                        ("climate", "set_hvac_mode", {"hvac_mode": "off"}),
+                    ]
+                else:
+                    calls = [
+                        ("climate", "set_hvac_mode", {"hvac_mode": hvac_mode}),
+                        ("climate", "set_preset_mode", preset_data),
+                    ]
+            else:
+                domain, service = action.service.split(".", 1)
+                calls = [(domain, service, dict(action.data))]
+
+            for domain, service, call_data in calls:
+                try:
+                    await self.hass.services.async_call(
+                        domain,
+                        service,
+                        call_data,
+                        target=target,
+                        blocking=True,
+                    )
+                except Exception as exc:
+                    _LOGGER.warning(
+                        "Schedule '%s' failed calling %s.%s: %s",
+                        schedule_name,
+                        domain,
+                        service,
+                        exc,
+                    )
+                    errors.append(f"{domain}.{service}: {exc}")
 
         if errors:
             return False, "; ".join(errors)
@@ -861,6 +883,57 @@ class ScheduleManager:
         next_enabled = (not existing.enabled) if enabled is None else bool(enabled)
         return await self.async_update_schedule(schedule_id, {"enabled": next_enabled})
 
+    async def _record_manual_run(
+        self, sched: Schedule, ok: bool, err: str | None
+    ) -> None:
+        now = self.now()
+        key = f"{sched.id}:manual:{now.isoformat()}"
+        self._run_history[key] = RunRecord(
+            status=RUN_STATUS_SUCCESS if ok else RUN_STATUS_FAILED,
+            ran_at=now.isoformat(),
+            error=err,
+        )
+        rt = self.get_runtime(sched.id)
+        if ok:
+            rt.last_triggered = now.isoformat()
+        await self.async_save()
+        self._refresh_runtime_health(sched, rt)
+        self._notify_listeners(sched.id)
+
+    async def async_run_schedule_phase(
+        self, schedule_id: str, phase: str
+    ) -> dict[str, Any]:
+        """Execute a schedule's stored start or end actions manually."""
+        sched = self._schedules.get(schedule_id)
+        if sched is None:
+            raise KeyError(f"Schedule {schedule_id!r} not found")
+        if phase not in ("start", "end"):
+            raise ValueError(f"Invalid phase {phase!r}; expected 'start' or 'end'")
+
+        actions: list[ActionSpec] = []
+        if phase == "start":
+            for entry in sched.entries:
+                cand = (
+                    entry.start_actions
+                    if entry.entry_type == "window"
+                    else entry.actions
+                )
+                if cand:
+                    actions = cand
+                    break
+        else:
+            for entry in sched.entries:
+                if entry.entry_type == "window" and entry.end_actions:
+                    actions = entry.end_actions
+                    break
+
+        if not actions:
+            raise ValueError(f"No {phase} actions configured for this schedule.")
+
+        ok, err = await self._execute_actions(actions, sched.name)
+        await self._record_manual_run(sched, ok, err)
+        return {"success": ok, "error": err}
+
     async def async_test_actions(
         self, actions_raw: list[dict[str, Any]], schedule_id: str | None = None
     ) -> dict[str, Any]:
@@ -871,19 +944,7 @@ class ScheduleManager:
             actions, sched.name if sched else "Test Run"
         )
         if sched is not None:
-            now = self.now()
-            key = f"{sched.id}:manual:{now.isoformat()}"
-            self._run_history[key] = RunRecord(
-                status=RUN_STATUS_SUCCESS if ok else RUN_STATUS_FAILED,
-                ran_at=now.isoformat(),
-                error=err,
-            )
-            rt = self.get_runtime(sched.id)
-            if ok:
-                rt.last_triggered = now.isoformat()
-            await self.async_save()
-            self._refresh_runtime_health(sched, rt)
-            self._notify_listeners(sched.id)
+            await self._record_manual_run(sched, ok, err)
         return {"success": ok, "error": err}
 
     def preview_time_spec(

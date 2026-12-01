@@ -89,6 +89,21 @@ export class SchedulesApi {
     });
   }
 
+  async runSchedulePhase(
+    scheduleId: string,
+    phase: "start" | "end"
+  ): Promise<{ success: boolean; error: string | null; snapshot?: SchedulesSnapshot }> {
+    return this.hass.callWS<{
+      success: boolean;
+      error: string | null;
+      snapshot?: SchedulesSnapshot;
+    }>({
+      type: `${this.domain}/run_schedule`,
+      schedule_id: scheduleId,
+      phase,
+    });
+  }
+
   async testActions(
     actions: ActionSpec[],
     scheduleId?: string

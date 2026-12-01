@@ -7,6 +7,8 @@ import {
   actionsMatch,
   buildDefaultActionForEntity,
   buildOppositeActions,
+  formatPresetLabel,
+  getClimatePresets,
   getEntityDomain,
   getPrimaryTargetEntity,
   hexToRgb,
@@ -29,6 +31,8 @@ export class ActionBuilder extends LitElement {
 
   @state() private advancedOpen: Record<number, boolean> = {};
   @state() private testFeedback = "";
+  @state() private noPresetNotice: Record<number, boolean> = {};
+  private noPresetTimers = new Map<number, number>();
 
   static styles = [
     sharedStyles,
@@ -153,6 +157,24 @@ export class ActionBuilder extends LitElement {
         color: var(--cs-text-muted);
         cursor: pointer;
       }
+      .control-box-disabled {
+        opacity: 0.45;
+      }
+      .control-box-disabled .toggle-label {
+        cursor: not-allowed;
+      }
+      .preset-notice {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--cs-warning) 16%, transparent);
+        border: 1px solid color-mix(in srgb, var(--cs-warning) 42%, transparent);
+        color: var(--cs-warning);
+        font-size: 11px;
+        line-height: 1.35;
+      }
       .feedback {
         font-size: 12px;
         margin-top: 6px;
@@ -176,6 +198,34 @@ export class ActionBuilder extends LitElement {
       }
     `,
   ];
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._clearNoPresetNotices();
+  }
+
+  private _clearNoPresetNotices(): void {
+    for (const tid of this.noPresetTimers.values()) {
+      window.clearTimeout(tid);
+    }
+    this.noPresetTimers.clear();
+    this.noPresetNotice = {};
+  }
+
+  private _showNoPresetNotice(index: number): void {
+    const existing = this.noPresetTimers.get(index);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+    }
+    this.noPresetNotice = { ...this.noPresetNotice, [index]: true };
+    const tid = window.setTimeout(() => {
+      this.noPresetTimers.delete(index);
+      const next = { ...this.noPresetNotice };
+      delete next[index];
+      this.noPresetNotice = next;
+    }, 4000);
+    this.noPresetTimers.set(index, tid);
+  }
 
   private _emit(next: ActionSpec[]): void {
     this.dispatchEvent(
@@ -211,6 +261,7 @@ export class ActionBuilder extends LitElement {
     isOppositesMatched: boolean
   ): void {
     this.advancedOpen = {};
+    this._clearNoPresetNotices();
     if (isOppositesMatched) {
       this._emit([]);
       return;
@@ -226,6 +277,7 @@ export class ActionBuilder extends LitElement {
 
   private _removeAt(index: number): void {
     this.advancedOpen = {};
+    this._clearNoPresetNotices();
     this._emit(this.actions.filter((_, i) => i !== index));
   }
 
@@ -233,6 +285,7 @@ export class ActionBuilder extends LitElement {
     const targetIdx = index + delta;
     if (targetIdx < 0 || targetIdx >= this.actions.length) return;
     this.advancedOpen = {};
+    this._clearNoPresetNotices();
     const copy = [...this.actions];
     const [item] = copy.splice(index, 1);
     copy.splice(targetIdx, 0, item);
@@ -533,8 +586,32 @@ export class ActionBuilder extends LitElement {
     }
 
     if (domain === "climate") {
-      const temp = typeof action.data.temperature === "number" ? action.data.temperature : 21;
-      const hvac = String(action.data.hvac_mode || "heat");
+      const hvac = action.data.hvac_mode
+        ? String(action.data.hvac_mode)
+        : action.service === "climate.turn_off"
+          ? "off"
+          : "heat";
+      const availablePresets = getClimatePresets(entityId, this.hass);
+      const savedPreset =
+        typeof action.data.preset_mode === "string" ? action.data.preset_mode : "";
+      const usePreset =
+        action.service === "climate.set_preset_mode" && Boolean(savedPreset);
+      const useTemp =
+        !usePreset &&
+        action.service === "climate.set_temperature" &&
+        typeof action.data.temperature === "number";
+      const temp =
+        typeof action.data.temperature === "number" ? action.data.temperature : 21;
+      const presetOptions =
+        savedPreset && !availablePresets.includes(savedPreset)
+          ? [savedPreset, ...availablePresets]
+          : availablePresets;
+      const defaultPreset =
+        presetOptions.find((p) => p.toLowerCase() !== "none") ||
+        presetOptions[0] ||
+        "";
+      const activePreset = savedPreset || defaultPreset;
+
       return html`
         <div class="controls-grid">
           <div class="control-box">
@@ -543,16 +620,46 @@ export class ActionBuilder extends LitElement {
               class="select"
               .value=${hvac}
               ?disabled=${this.disabled}
-              @change=${(e: Event) =>
-                this._updateAt(index, {
-                  ...action,
-                  service: "climate.set_temperature",
-                  data: {
-                    ...action.data,
-                    hvac_mode: (e.target as HTMLSelectElement).value,
-                    temperature: temp,
-                  },
-                })}
+              @change=${(e: Event) => {
+                const nextMode = (e.target as HTMLSelectElement).value;
+                const cleanData: Record<string, unknown> = {
+                  ...action.data,
+                  hvac_mode: nextMode,
+                };
+                if (nextMode === "off") {
+                  delete cleanData.temperature;
+                  delete cleanData.preset_mode;
+                  this._updateAt(index, {
+                    ...action,
+                    service: "climate.set_hvac_mode",
+                    data: cleanData,
+                  });
+                } else if (usePreset) {
+                  delete cleanData.temperature;
+                  cleanData.preset_mode = activePreset;
+                  this._updateAt(index, {
+                    ...action,
+                    service: "climate.set_preset_mode",
+                    data: cleanData,
+                  });
+                } else if (hvac === "off" || useTemp) {
+                  delete cleanData.preset_mode;
+                  cleanData.temperature = temp;
+                  this._updateAt(index, {
+                    ...action,
+                    service: "climate.set_temperature",
+                    data: cleanData,
+                  });
+                } else {
+                  delete cleanData.temperature;
+                  delete cleanData.preset_mode;
+                  this._updateAt(index, {
+                    ...action,
+                    service: "climate.set_hvac_mode",
+                    data: cleanData,
+                  });
+                }
+              }}
             >
               <option value="heat" ?selected=${hvac === "heat"}>Heat</option>
               <option value="cool" ?selected=${hvac === "cool"}>Cool</option>
@@ -560,24 +667,141 @@ export class ActionBuilder extends LitElement {
               <option value="off" ?selected=${hvac === "off"}>Off</option>
             </select>
           </div>
-          <div class="control-box">
-            <label class="field-label">Target Temp</label>
-            <input
-              class="input"
-              type="number"
-              step="0.5"
-              .value=${String(temp)}
-              ?disabled=${this.disabled}
-              @change=${(e: Event) =>
-                this._updateAt(index, {
-                  ...action,
-                  service: "climate.set_temperature",
-                  data: {
-                    ...action.data,
-                    temperature: Number((e.target as HTMLInputElement).value),
-                  },
-                })}
-            />
+          <div class="control-box ${usePreset ? "control-box-disabled" : ""}">
+            <div class="control-box-head">
+              <label class="toggle-label">
+                <input
+                  type="checkbox"
+                  .checked=${useTemp}
+                  ?disabled=${this.disabled || usePreset}
+                  @change=${(e: Event) => {
+                    const checked = (e.target as HTMLInputElement).checked;
+                    const nextData: Record<string, unknown> = {
+                      ...action.data,
+                      hvac_mode: hvac,
+                    };
+                    delete nextData.preset_mode;
+                    if (checked) {
+                      nextData.temperature = temp;
+                      this._updateAt(index, {
+                        ...action,
+                        service: "climate.set_temperature",
+                        data: nextData,
+                      });
+                    } else {
+                      delete nextData.temperature;
+                      this._updateAt(index, {
+                        ...action,
+                        service: "climate.set_hvac_mode",
+                        data: nextData,
+                      });
+                    }
+                  }}
+                />
+                <span>Set Temperature</span>
+              </label>
+            </div>
+            ${useTemp
+              ? html`
+                  <input
+                    class="input"
+                    type="number"
+                    step="0.5"
+                    .value=${String(temp)}
+                    ?disabled=${this.disabled || usePreset}
+                    @change=${(e: Event) =>
+                      this._updateAt(index, {
+                        ...action,
+                        service: "climate.set_temperature",
+                        data: {
+                          ...action.data,
+                          hvac_mode: hvac,
+                          temperature: Number((e.target as HTMLInputElement).value),
+                        },
+                      })}
+                  />
+                `
+              : ""}
+          </div>
+          <div class="control-box ${useTemp ? "control-box-disabled" : ""}">
+            <div class="control-box-head">
+              <label class="toggle-label">
+                <input
+                  type="checkbox"
+                  .checked=${usePreset}
+                  ?disabled=${this.disabled || useTemp}
+                  @change=${(e: Event) => {
+                    const input = e.target as HTMLInputElement;
+                    const checked = input.checked;
+                    if (checked && presetOptions.length === 0) {
+                      input.checked = false;
+                      this._showNoPresetNotice(index);
+                      return;
+                    }
+                    const nextData: Record<string, unknown> = {
+                      ...action.data,
+                      hvac_mode: hvac,
+                    };
+                    delete nextData.temperature;
+                    if (checked) {
+                      nextData.preset_mode = activePreset;
+                      this._updateAt(index, {
+                        ...action,
+                        service: "climate.set_preset_mode",
+                        data: nextData,
+                      });
+                    } else {
+                      delete nextData.preset_mode;
+                      this._updateAt(index, {
+                        ...action,
+                        service: "climate.set_hvac_mode",
+                        data: nextData,
+                      });
+                    }
+                  }}
+                />
+                <span>Set Preset</span>
+              </label>
+            </div>
+            ${this.noPresetNotice[index]
+              ? html`
+                  <div class="preset-notice" role="status">
+                    ${renderIcon("mdi:alert-circle-outline", 14)}
+                    <span>This thermostat has no available presets.</span>
+                  </div>
+                `
+              : ""}
+            ${usePreset && presetOptions.length > 0
+              ? html`
+                  <select
+                    class="select"
+                    .value=${activePreset}
+                    ?disabled=${this.disabled || useTemp}
+                    @change=${(e: Event) => {
+                      const nextPreset = (e.target as HTMLSelectElement).value;
+                      const nextData: Record<string, unknown> = {
+                        ...action.data,
+                        hvac_mode: hvac,
+                        preset_mode: nextPreset,
+                      };
+                      delete nextData.temperature;
+                      this._updateAt(index, {
+                        ...action,
+                        service: "climate.set_preset_mode",
+                        data: nextData,
+                      });
+                    }}
+                  >
+                    ${presetOptions.map(
+                      (p) => html`
+                        <option value=${p} ?selected=${activePreset === p}>
+                          ${formatPresetLabel(p)}
+                        </option>
+                      `
+                    )}
+                  </select>
+                `
+              : ""}
           </div>
         </div>
       `;

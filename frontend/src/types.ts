@@ -126,6 +126,7 @@ export interface UserPermissions {
   non_admin_permission: NonAdminPermission;
   can_view: boolean;
   can_toggle: boolean;
+  can_run?: boolean;
   can_edit: boolean;
   can_manage_settings: boolean;
 }

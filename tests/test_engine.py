@@ -375,17 +375,83 @@ class TestScheduleEngine(unittest.IsolatedAsyncioTestCase):
     def test_permission_matrix(self) -> None:
         self.assertTrue(get_user_permissions(False, PERM_FULL)["can_edit"])
         self.assertTrue(get_user_permissions(False, PERM_FULL)["can_toggle"])
+        self.assertTrue(get_user_permissions(False, PERM_FULL)["can_run"])
         self.assertFalse(get_user_permissions(False, PERM_FULL)["can_manage_settings"])
 
         self.assertFalse(get_user_permissions(False, PERM_TOGGLE_ONLY)["can_edit"])
         self.assertTrue(get_user_permissions(False, PERM_TOGGLE_ONLY)["can_toggle"])
+        self.assertTrue(get_user_permissions(False, PERM_TOGGLE_ONLY)["can_run"])
 
         self.assertFalse(get_user_permissions(False, PERM_VIEW_ONLY)["can_edit"])
         self.assertFalse(get_user_permissions(False, PERM_VIEW_ONLY)["can_toggle"])
+        self.assertFalse(get_user_permissions(False, PERM_VIEW_ONLY)["can_run"])
         self.assertTrue(get_user_permissions(False, PERM_VIEW_ONLY)["can_view"])
 
         self.assertTrue(get_user_permissions(True, PERM_VIEW_ONLY)["can_edit"])
+        self.assertTrue(get_user_permissions(True, PERM_VIEW_ONLY)["can_run"])
         self.assertTrue(get_user_permissions(True, PERM_VIEW_ONLY)["can_manage_settings"])
+
+    async def test_run_schedule_phase_executes_start_and_end_and_tracks_result(self) -> None:
+        hass = FakeHass()
+        hass.states.set("light.living_lamp", "on")
+        current_now = datetime(2026, 11, 29, 12, 0, tzinfo=TZ)
+        manager = ScheduleManager(hass, now_provider=lambda: current_now)
+        sched = Schedule(
+            id="s_run",
+            name="Living Lamp",
+            entries=[
+                ScheduleEntry(
+                    id="e1",
+                    entry_type="window",
+                    weekdays=[0, 1, 2, 3, 4, 5, 6],
+                    start=TimeSpec(kind="fixed", time="18:00"),
+                    end=TimeSpec(kind="fixed", time="22:00"),
+                    start_actions=[
+                        ActionSpec(
+                            service="light.turn_on",
+                            target={"entity_id": "light.living_lamp"},
+                        )
+                    ],
+                    end_actions=[
+                        ActionSpec(
+                            service="light.turn_off",
+                            target={"entity_id": "light.living_lamp"},
+                        )
+                    ],
+                )
+            ],
+        )
+        manager._schedules[sched.id] = sched
+
+        res_start = await manager.async_run_schedule_phase("s_run", "start")
+        self.assertTrue(res_start["success"])
+        self.assertEqual(hass.services.calls[-1][:2], ("light", "turn_on"))
+
+        res_end = await manager.async_run_schedule_phase("s_run", "end")
+        self.assertTrue(res_end["success"])
+        self.assertEqual(hass.services.calls[-1][:2], ("light", "turn_off"))
+        self.assertEqual(manager.get_runtime("s_run").last_run_status, "success")
+
+        sched_no_end = Schedule(
+            id="s_point",
+            name="Point Only",
+            entries=[
+                ScheduleEntry(
+                    id="p1",
+                    entry_type="point",
+                    at=TimeSpec(kind="fixed", time="08:00"),
+                    actions=[
+                        ActionSpec(
+                            service="light.turn_on",
+                            target={"entity_id": "light.living_lamp"},
+                        )
+                    ],
+                )
+            ],
+        )
+        manager._schedules[sched_no_end.id] = sched_no_end
+        with self.assertRaises(ValueError):
+            await manager.async_run_schedule_phase("s_point", "end")
 
     def test_rename_schedule_entities_updates_ids_and_handles_collisions(self) -> None:
         hass = FakeHass()
@@ -576,6 +642,67 @@ class TestScheduleEngine(unittest.IsolatedAsyncioTestCase):
             rt_after_ok = manager.build_snapshot()["schedules"][0]["runtime"]
             self.assertEqual(rt_after_ok["last_run_status"], "success")
             self.assertIsNone(rt_after_ok["last_run_error"])
+
+    async def test_climate_set_preset_mode_splits_hvac_mode_and_preset_calls(self) -> None:
+        hass = FakeHass()
+        manager = ScheduleManager(hass)
+
+        res_heat = await manager.async_test_actions(
+            [
+                {
+                    "service": "climate.set_preset_mode",
+                    "target": {"entity_id": "climate.vtherm_living"},
+                    "data": {"hvac_mode": "heat", "preset_mode": "comfort"},
+                }
+            ]
+        )
+        self.assertTrue(res_heat["success"])
+        self.assertEqual(
+            hass.services.calls,
+            [
+                (
+                    "climate",
+                    "set_hvac_mode",
+                    {"hvac_mode": "heat"},
+                    {"entity_id": "climate.vtherm_living"},
+                ),
+                (
+                    "climate",
+                    "set_preset_mode",
+                    {"preset_mode": "comfort"},
+                    {"entity_id": "climate.vtherm_living"},
+                ),
+            ],
+        )
+
+        hass.services.calls.clear()
+        res_off = await manager.async_test_actions(
+            [
+                {
+                    "service": "climate.set_preset_mode",
+                    "target": {"entity_id": "climate.vtherm_living"},
+                    "data": {"hvac_mode": "off", "preset_mode": "frost"},
+                }
+            ]
+        )
+        self.assertTrue(res_off["success"])
+        self.assertEqual(
+            hass.services.calls,
+            [
+                (
+                    "climate",
+                    "set_preset_mode",
+                    {"preset_mode": "frost"},
+                    {"entity_id": "climate.vtherm_living"},
+                ),
+                (
+                    "climate",
+                    "set_hvac_mode",
+                    {"hvac_mode": "off"},
+                    {"entity_id": "climate.vtherm_living"},
+                ),
+            ],
+        )
 
 
 if __name__ == "__main__":

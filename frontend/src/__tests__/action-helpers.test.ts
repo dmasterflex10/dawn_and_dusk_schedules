@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { HomeAssistant } from "../types";
 import {
   actionsMatch,
   buildDefaultActionForEntity,
   buildOppositeActions,
+  formatPresetLabel,
+  getClimatePresets,
   hexToRgb,
   rgbToHex,
   summarizeAction,
@@ -20,6 +23,7 @@ describe("action-helpers", () => {
 
     const climate = buildDefaultActionForEntity("climate.hall");
     expect(climate.service).toBe("climate.set_temperature");
+    expect(climate.data).toEqual({ hvac_mode: "heat", temperature: 21 });
   });
 
   it("auto-fills opposite actions and skips non-invertible services", () => {
@@ -90,6 +94,30 @@ describe("action-helpers", () => {
         data: { hvac_mode: "heat", temperature: 21.5 },
       })
     ).toBe("climate.living · heat 21.5°");
+
+    expect(
+      summarizeAction({
+        service: "climate.set_hvac_mode",
+        target: { entity_id: "climate.living" },
+        data: { hvac_mode: "heat" },
+      })
+    ).toBe("climate.living · heat");
+
+    expect(
+      summarizeAction({
+        service: "climate.set_hvac_mode",
+        target: { entity_id: "climate.living" },
+        data: { hvac_mode: "off" },
+      })
+    ).toBe("climate.living · off");
+
+    expect(
+      summarizeAction({
+        service: "climate.turn_off",
+        target: { entity_id: "climate.living" },
+        data: {},
+      })
+    ).toBe("climate.living · Off");
   });
 
   it("converts RGB <-> Hex accurately", () => {
@@ -125,5 +153,54 @@ describe("action-helpers", () => {
   it("slugifies schedule names to match Home Assistant entity IDs", () => {
     expect(slugifyEntityName("Evening Living Room")).toBe("evening_living_room");
     expect(slugifyEntityName("  Porch Light #1! ")).toBe("porch_light_1");
+  });
+
+  it("extracts supported climate presets, formats labels, summarizes, and builds opposites", () => {
+    const hass = {
+      states: {
+        "climate.vtherm": {
+          entity_id: "climate.vtherm",
+          state: "heat",
+          attributes: {
+            friendly_name: "VTherm Study",
+            preset_modes: ["none", "eco", "comfort", "comfort_ac"],
+          },
+        },
+        "climate.basic": {
+          entity_id: "climate.basic",
+          state: "heat",
+          attributes: { friendly_name: "Basic" },
+        },
+        "climate.none_only": {
+          entity_id: "climate.none_only",
+          state: "heat",
+          attributes: { preset_modes: ["none"] },
+        },
+      },
+    } as unknown as HomeAssistant;
+
+    expect(getClimatePresets("climate.vtherm", hass)).toEqual([
+      "none",
+      "eco",
+      "comfort",
+      "comfort_ac",
+    ]);
+    expect(getClimatePresets("climate.basic", hass)).toEqual([]);
+    expect(getClimatePresets("climate.none_only", hass)).toEqual([]);
+    expect(formatPresetLabel("comfort_ac")).toBe("Comfort Ac");
+
+    const action = {
+      service: "climate.set_preset_mode",
+      target: { entity_id: "climate.vtherm" },
+      data: { hvac_mode: "heat", preset_mode: "comfort" },
+    };
+    expect(summarizeAction(action, hass)).toBe("VTherm Study · heat Comfort");
+    expect(buildOppositeActions([action]).actions).toEqual([
+      {
+        service: "climate.turn_off",
+        target: { entity_id: "climate.vtherm" },
+        data: {},
+      },
+    ]);
   });
 });

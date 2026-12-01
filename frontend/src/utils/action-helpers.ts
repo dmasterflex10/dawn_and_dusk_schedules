@@ -21,6 +21,29 @@ export function getEntityFriendlyName(
   return typeof fn === "string" && fn.trim() ? fn : entityId;
 }
 
+export function getClimatePresets(
+  entityId: string | null | undefined,
+  hass?: HomeAssistant
+): string[] {
+  if (!entityId) return [];
+  const raw = hass?.states?.[entityId]?.attributes?.preset_modes;
+  if (!Array.isArray(raw)) return [];
+  const presets = raw.filter(
+    (p): p is string => typeof p === "string" && p.trim().length > 0
+  );
+  if (presets.length === 0) return [];
+  if (presets.length === 1 && presets[0].toLowerCase() === "none") return [];
+  return presets;
+}
+
+export function formatPresetLabel(preset: string): string {
+  return preset
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
 export function summarizeAction(
   action: ActionSpec,
   hass?: HomeAssistant
@@ -70,7 +93,13 @@ export function summarizeAction(
     const parts: string[] = [];
     if (data.hvac_mode) parts.push(String(data.hvac_mode));
     if (typeof data.temperature === "number") parts.push(`${data.temperature}°`);
-    return parts.length ? `${name} · ${parts.join(" ")}` : `${name} · ${service}`;
+    if (typeof data.preset_mode === "string" && data.preset_mode) {
+      parts.push(formatPresetLabel(data.preset_mode));
+    }
+    if (parts.length) return `${name} · ${parts.join(" ")}`;
+    if (service === "turn_off") return `${name} · Off`;
+    if (service === "turn_on") return `${name} · On`;
+    return `${name} · ${service}`;
   }
 
   if (domain === "fan" && service === "set_percentage" && typeof data.percentage === "number") {
@@ -136,7 +165,7 @@ export function buildDefaultActionForEntity(entityId: string): ActionSpec {
       return {
         service: "climate.set_temperature",
         target: { entity_id: entityId },
-        data: { temperature: 21 },
+        data: { hvac_mode: "heat", temperature: 21 },
       };
     case "fan":
       return {
@@ -257,7 +286,9 @@ export function buildOppositeActions(
       });
     } else if (
       domain === "climate" &&
-      (service === "set_temperature" || service === "set_hvac_mode")
+      (service === "set_temperature" ||
+        service === "set_hvac_mode" ||
+        service === "set_preset_mode")
     ) {
       actions.push({
         service: action.data?.hvac_mode === "off" ? "climate.turn_on" : "climate.turn_off",

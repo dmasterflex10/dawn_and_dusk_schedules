@@ -2,7 +2,13 @@ import { LitElement, css, html } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { sharedStyles } from "../styles/theme";
 import type { ConditionSpec, ConditionType, HomeAssistant } from "../types";
-import { getEntityDomain, hexToRgb, rgbToHex } from "../utils/action-helpers";
+import {
+  formatPresetLabel,
+  getClimatePresets,
+  getEntityDomain,
+  hexToRgb,
+  rgbToHex,
+} from "../utils/action-helpers";
 import {
   getDefaultStateForEntity,
   getStateOptionsForEntity,
@@ -24,6 +30,8 @@ export class ConditionBuilder extends LitElement {
   @property({ type: Boolean }) disabled = false;
 
   @state() private rawOpen: Record<number, boolean> = {};
+  @state() private noPresetNotice: Record<number, boolean> = {};
+  private noPresetTimers = new Map<number, number>();
 
   static styles = [
     sharedStyles,
@@ -150,6 +158,18 @@ export class ConditionBuilder extends LitElement {
         font-size: 13px;
         margin-top: 10px;
       }
+      .preset-notice {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--cs-warning) 16%, transparent);
+        border: 1px solid color-mix(in srgb, var(--cs-warning) 42%, transparent);
+        color: var(--cs-warning);
+        font-size: 11px;
+        line-height: 1.35;
+      }
       @media (max-width: 520px) {
         .controls-grid {
           grid-template-columns: 1fr;
@@ -157,6 +177,34 @@ export class ConditionBuilder extends LitElement {
       }
     `,
   ];
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._clearNoPresetNotices();
+  }
+
+  private _clearNoPresetNotices(): void {
+    for (const tid of this.noPresetTimers.values()) {
+      window.clearTimeout(tid);
+    }
+    this.noPresetTimers.clear();
+    this.noPresetNotice = {};
+  }
+
+  private _showNoPresetNotice(index: number): void {
+    const existing = this.noPresetTimers.get(index);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+    }
+    this.noPresetNotice = { ...this.noPresetNotice, [index]: true };
+    const tid = window.setTimeout(() => {
+      this.noPresetTimers.delete(index);
+      const next = { ...this.noPresetNotice };
+      delete next[index];
+      this.noPresetNotice = next;
+    }, 4000);
+    this.noPresetTimers.set(index, tid);
+  }
 
   private _emit(
     conditions: ConditionSpec[],
@@ -202,6 +250,7 @@ export class ConditionBuilder extends LitElement {
 
   private _remove(index: number): void {
     this.rawOpen = {};
+    this._clearNoPresetNotices();
     this._emit(this.conditions.filter((_, i) => i !== index));
   }
 
@@ -419,47 +468,125 @@ export class ConditionBuilder extends LitElement {
       `;
     }
 
-    if (domain === "climate" && stateVal !== "off") {
+    if (domain === "climate") {
       const useTemp = typeof attrs.temperature === "number";
       const temp = useTemp ? Number(attrs.temperature) : 21;
+      const availablePresets = getClimatePresets(cond.entity_id, this.hass);
+      const savedPreset =
+        typeof attrs.preset_mode === "string" ? attrs.preset_mode : "";
+      const usePreset = Boolean(savedPreset);
+      const presetOptions =
+        savedPreset && !availablePresets.includes(savedPreset)
+          ? [savedPreset, ...availablePresets]
+          : availablePresets;
+      const defaultPreset =
+        presetOptions.find((p) => p.toLowerCase() !== "none") ||
+        presetOptions[0] ||
+        "";
+      const activePreset = savedPreset || defaultPreset;
+
       return html`
+        ${stateVal !== "off"
+          ? html`
+              <div class="control-box">
+                <div class="control-box-head">
+                  <label class="toggle-label">
+                    <input
+                      type="checkbox"
+                      .checked=${useTemp}
+                      ?disabled=${this.disabled}
+                      @change=${(e: Event) => {
+                        const checked = (e.target as HTMLInputElement).checked;
+                        const nextAttrs: Record<string, unknown> = { ...attrs };
+                        if (checked) {
+                          nextAttrs.temperature = temp;
+                        } else {
+                          delete nextAttrs.temperature;
+                        }
+                        this._update(index, { attributes: nextAttrs });
+                      }}
+                    />
+                    <span>Target Temp</span>
+                  </label>
+                </div>
+                ${useTemp
+                  ? html`
+                      <input
+                        class="input"
+                        type="number"
+                        step="0.5"
+                        .value=${String(temp)}
+                        ?disabled=${this.disabled}
+                        @change=${(e: Event) =>
+                          this._update(index, {
+                            attributes: {
+                              ...attrs,
+                              temperature: Number((e.target as HTMLInputElement).value),
+                            },
+                          })}
+                      />
+                    `
+                  : ""}
+              </div>
+            `
+          : ""}
         <div class="control-box">
           <div class="control-box-head">
             <label class="toggle-label">
               <input
                 type="checkbox"
-                .checked=${useTemp}
+                .checked=${usePreset}
                 ?disabled=${this.disabled}
                 @change=${(e: Event) => {
-                  const checked = (e.target as HTMLInputElement).checked;
+                  const input = e.target as HTMLInputElement;
+                  const checked = input.checked;
+                  if (checked && presetOptions.length === 0) {
+                    input.checked = false;
+                    this._showNoPresetNotice(index);
+                    return;
+                  }
                   const nextAttrs: Record<string, unknown> = { ...attrs };
                   if (checked) {
-                    nextAttrs.temperature = temp;
+                    nextAttrs.preset_mode = activePreset;
                   } else {
-                    delete nextAttrs.temperature;
+                    delete nextAttrs.preset_mode;
                   }
                   this._update(index, { attributes: nextAttrs });
                 }}
               />
-              <span>Target Temp</span>
+              <span>Preset</span>
             </label>
           </div>
-          ${useTemp
+          ${this.noPresetNotice[index]
             ? html`
-                <input
-                  class="input"
-                  type="number"
-                  step="0.5"
-                  .value=${String(temp)}
+                <div class="preset-notice" role="status">
+                  ${renderIcon("mdi:alert-circle-outline", 14)}
+                  <span>This thermostat has no available presets.</span>
+                </div>
+              `
+            : ""}
+          ${usePreset && presetOptions.length > 0
+            ? html`
+                <select
+                  class="select"
+                  .value=${activePreset}
                   ?disabled=${this.disabled}
                   @change=${(e: Event) =>
                     this._update(index, {
                       attributes: {
                         ...attrs,
-                        temperature: Number((e.target as HTMLInputElement).value),
+                        preset_mode: (e.target as HTMLSelectElement).value,
                       },
                     })}
-                />
+                >
+                  ${presetOptions.map(
+                    (p) => html`
+                      <option value=${p} ?selected=${activePreset === p}>
+                        ${formatPresetLabel(p)}
+                      </option>
+                    `
+                  )}
+                </select>
               `
             : ""}
         </div>
@@ -808,6 +935,7 @@ export class ConditionBuilder extends LitElement {
                           placeholder="Search entity..."
                           @entity-selected=${(e: CustomEvent<string>) => {
                             const nextId = e.detail;
+                            this._clearNoPresetNotices();
                             const prevDomain = getEntityDomain(cond.entity_id || undefined);
                             const nextDomain = getEntityDomain(nextId);
                             const nextOpts = getStateOptionsForEntity(nextId, this.hass);
@@ -840,10 +968,24 @@ export class ConditionBuilder extends LitElement {
                               const nextState = (e.target as HTMLSelectElement).value;
                               const clearAttrs =
                                 nextState === "off" || nextState === "closed";
-                              this._update(idx, {
-                                state: nextState,
-                                ...(clearAttrs ? { attributes: {} } : {}),
-                              });
+                              if (
+                                clearAttrs &&
+                                getEntityDomain(cond.entity_id || undefined) === "climate"
+                              ) {
+                                const nextAttrs: Record<string, unknown> = {
+                                  ...(cond.attributes || {}),
+                                };
+                                delete nextAttrs.temperature;
+                                this._update(idx, {
+                                  state: nextState,
+                                  attributes: nextAttrs,
+                                });
+                              } else {
+                                this._update(idx, {
+                                  state: nextState,
+                                  ...(clearAttrs ? { attributes: {} } : {}),
+                                });
+                              }
                             }}
                           >
                             ${stateOptions!.map(

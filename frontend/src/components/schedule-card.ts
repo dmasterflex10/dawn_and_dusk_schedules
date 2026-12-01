@@ -548,7 +548,7 @@ export class ScheduleCard extends LitElement {
             >
               ${this.permissions?.can_edit ? "Edit" : "View"}
             </button>
-            ${this.permissions?.can_edit
+            ${Boolean(this.permissions?.can_run ?? this.permissions?.can_toggle)
               ? (() => {
                   const hasRunnableActions =
                     startActions.length > 0 || endActions.length > 0;
@@ -570,16 +570,20 @@ export class ScheduleCard extends LitElement {
                     >
                       ${renderIcon("mdi:play", 14)}
                     </button>
-                    <button
-                      type="button"
-                      class="btn btn-icon btn-sm btn-danger"
-                      title="Delete"
-                      @click=${() => this._dispatch("delete-schedule", sched)}
-                    >
-                      ${renderIcon("mdi:delete", 14)}
-                    </button>
                   `;
                 })()
+              : ""}
+            ${this.permissions?.can_edit
+              ? html`
+                  <button
+                    type="button"
+                    class="btn btn-icon btn-sm btn-danger"
+                    title="Delete"
+                    @click=${() => this._dispatch("delete-schedule", sched)}
+                  >
+                    ${renderIcon("mdi:delete", 14)}
+                  </button>
+                `
               : ""}
           </div>
         </div>

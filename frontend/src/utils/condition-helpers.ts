@@ -1,5 +1,9 @@
 import type { ConditionSpec, HomeAssistant } from "../types";
-import { getEntityDomain, getEntityFriendlyName } from "./action-helpers";
+import {
+  formatPresetLabel,
+  getEntityDomain,
+  getEntityFriendlyName,
+} from "./action-helpers";
 
 export interface StateOption {
   value: string;
@@ -171,6 +175,9 @@ function formatAttributeParts(attrs: Record<string, unknown> | undefined): strin
   }
   if (typeof attrs.temperature === "number") {
     parts.push(`${attrs.temperature}°`);
+  }
+  if (typeof attrs.preset_mode === "string" && attrs.preset_mode) {
+    parts.push(formatPresetLabel(attrs.preset_mode));
   }
   if (typeof attrs.percentage === "number") {
     parts.push(`${attrs.percentage}%`);

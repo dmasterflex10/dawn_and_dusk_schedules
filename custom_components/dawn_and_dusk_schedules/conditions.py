@@ -105,6 +105,16 @@ def _match_expected_attributes(state_obj: Any, expected: dict[str, Any]) -> bool
                 return False
             continue
 
+        if key == "preset_mode":
+            actual_preset = attrs.get("preset_mode")
+            exp_str = str(exp_val)
+            if exp_str.lower() == "none":
+                if actual_preset is not None and str(actual_preset).lower() != "none":
+                    return False
+            elif actual_preset is None or str(actual_preset) != exp_str:
+                return False
+            continue
+
         if key not in attrs or attrs.get(key) is None:
             return False
         actual_val = attrs.get(key)

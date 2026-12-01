@@ -447,7 +447,7 @@ export class CustomSchedulesPanel extends LitElement {
     this.runningBusy = true;
     this.errorMsg = "";
     try {
-      const res = await this.api.testActions(actions, schedule.id);
+      const res = await this.api.runSchedulePhase(schedule.id, selectedPhase);
       if (res.snapshot) {
         this.snapshot = res.snapshot;
       }
@@ -483,6 +483,7 @@ export class CustomSchedulesPanel extends LitElement {
       non_admin_permission: "full" as NonAdminPermission,
       can_view: true,
       can_toggle: true,
+      can_run: true,
       can_edit: true,
       can_manage_settings: Boolean(this.hass?.user?.is_admin),
     };
@@ -715,7 +716,7 @@ export class CustomSchedulesPanel extends LitElement {
                       value="toggle_only"
                       ?selected=${this.settingsDraft.non_admin_permission === "toggle_only"}
                     >
-                      Toggle only (view and enable/disable schedules)
+                      Toggle & run (view, enable/disable, and run schedules)
                     </option>
                     <option
                       value="view_only"

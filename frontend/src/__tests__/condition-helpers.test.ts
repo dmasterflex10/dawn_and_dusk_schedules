@@ -115,6 +115,24 @@ describe("condition-helpers", () => {
     expect(
       summarizeCondition(
         {
+          type: "state",
+          entity_id: "climate.main_thermostat",
+          state: "heat",
+          not_state: null,
+          attribute: null,
+          attributes: { preset_mode: "eco" },
+          above: null,
+          below: null,
+          zone: null,
+          sun_state: null,
+        },
+        mockHass
+      )
+    ).toBe("Main Thermostat · Heat · Eco");
+
+    expect(
+      summarizeCondition(
+        {
           type: "sun",
           entity_id: null,
           state: null,
