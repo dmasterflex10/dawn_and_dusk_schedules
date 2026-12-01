@@ -24,6 +24,7 @@ from custom_components.dawn_and_dusk_schedules.const import (  # noqa: E402
 from custom_components.dawn_and_dusk_schedules.engine import (  # noqa: E402
     ScheduleManager,
     make_run_history_key,
+    sync_schedule_device_area,
 )
 from custom_components.dawn_and_dusk_schedules.models import (  # noqa: E402
     ActionSpec,
@@ -432,6 +433,149 @@ class TestScheduleEngine(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["binary_sensor_entity_id"], "binary_sensor.evening_lamps_active_2")
         self.assertEqual(res["switch_entity_id"], "switch.evening_lamps_enabled")
         self.assertEqual(device_updates, [("dev_1", "Evening Lamps")])
+
+    def test_notify_settings_changed_notifies_subscribers(self) -> None:
+        hass = FakeHass()
+        manager = ScheduleManager(hass)
+        calls: list[str] = []
+        unsub = manager.subscribe(lambda: calls.append("notified"))
+        manager.notify_settings_changed()
+        self.assertEqual(calls, ["notified"])
+        unsub()
+        manager.notify_settings_changed()
+        self.assertEqual(calls, ["notified"])
+
+    def test_sync_schedule_device_area_updates_and_ignores_unknown(self) -> None:
+        hass = FakeHass()
+        device_updates: list[tuple[str, str | None]] = []
+        device_obj = types.SimpleNamespace(id="dev_1", area_id=None)
+
+        class _FakeDevReg:
+            def async_get_device(self, identifiers: set[tuple[str, str]]) -> object:
+                return device_obj
+
+            def async_update_device(self, device_id: str, area_id: str | None = None) -> None:
+                device_obj.area_id = area_id
+                device_updates.append((device_id, area_id))
+
+        class _FakeAreaReg:
+            def async_list_areas(self) -> list[object]:
+                return [types.SimpleNamespace(id="living_room", name="Living Room")]
+
+        with (
+            patch(
+                "custom_components.dawn_and_dusk_schedules.engine.dr.async_get",
+                return_value=_FakeDevReg(),
+            ),
+            patch(
+                "custom_components.dawn_and_dusk_schedules.engine.ar.async_get",
+                return_value=_FakeAreaReg(),
+            ),
+        ):
+            sync_schedule_device_area(hass, "s1", "living_room")
+            self.assertEqual(device_obj.area_id, "living_room")
+            sync_schedule_device_area(hass, "s1", "missing_area")
+            self.assertEqual(device_obj.area_id, "living_room")
+            sync_schedule_device_area(hass, "s1", None)
+            self.assertIsNone(device_obj.area_id)
+        self.assertEqual(device_updates, [("dev_1", "living_room"), ("dev_1", None)])
+
+    async def test_issue_detection_and_last_run_failure_tracking(self) -> None:
+        hass = FakeHass(fail_services={"light.turn_on"})
+        hass.states.set("light.living_lamp", "on")
+        hass.states.set("person.alex", "home")
+
+        class _FakeAreaReg:
+            def async_list_areas(self) -> list[object]:
+                return [types.SimpleNamespace(id="living_room", name="Living Room")]
+
+        current_now = datetime(2026, 11, 29, 19, 0, tzinfo=TZ)
+        manager = ScheduleManager(hass, now_provider=lambda: current_now)
+        sched = Schedule(
+            id="s_health",
+            name="Health Check",
+            area_id="removed_area",
+            entries=[
+                ScheduleEntry(
+                    id="e1",
+                    entry_type="window",
+                    weekdays=[0, 1, 2, 3, 4, 5, 6],
+                    start=TimeSpec(kind="fixed", time="18:00"),
+                    end=TimeSpec(kind="fixed", time="22:00"),
+                    start_actions=[
+                        ActionSpec(
+                            service="light.turn_on",
+                            target={"entity_id": "light.missing_lamp"},
+                        )
+                    ],
+                    start_conditions=[
+                        ConditionSpec(
+                            type="state",
+                            entity_id="person.missing_person",
+                            state="home",
+                        )
+                    ],
+                )
+            ],
+        )
+        manager._schedules[sched.id] = sched
+
+        with patch(
+            "custom_components.dawn_and_dusk_schedules.engine.ar.async_get",
+            return_value=_FakeAreaReg(),
+        ):
+            snap = manager.build_snapshot()
+            rt_data = snap["schedules"][0]["runtime"]
+            self.assertEqual(len(rt_data["issues"]), 3)
+            self.assertTrue(any("removed_area" in m for m in rt_data["issues"]))
+            self.assertTrue(any("light.missing_lamp" in m for m in rt_data["issues"]))
+            self.assertTrue(any("person.missing_person" in m for m in rt_data["issues"]))
+
+            # Fix schedule references -> issues clear
+            await manager.async_update_schedule(
+                sched.id,
+                {
+                    "area_id": "living_room",
+                    "entries": [
+                        ScheduleEntry(
+                            id="e1",
+                            entry_type="window",
+                            weekdays=[0, 1, 2, 3, 4, 5, 6],
+                            start=TimeSpec(kind="fixed", time="18:00"),
+                            end=TimeSpec(kind="fixed", time="22:00"),
+                            start_actions=[
+                                ActionSpec(
+                                    service="light.turn_on",
+                                    target={"entity_id": "light.living_lamp"},
+                                )
+                            ],
+                            start_conditions=[
+                                ConditionSpec(
+                                    type="state",
+                                    entity_id="person.alex",
+                                    state="home",
+                                )
+                            ],
+                        ).to_dict()
+                    ],
+                },
+            )
+            rt_after_fail = manager.build_snapshot()["schedules"][0]["runtime"]
+            self.assertEqual(rt_after_fail["issues"], [])
+            self.assertEqual(rt_after_fail["last_run_status"], "failed")
+            self.assertIn("light.turn_on", rt_after_fail["last_run_error"])
+
+            # Clear failing service and run manual action -> clears failure state
+            hass.services.fail_for.clear()
+            current_now = datetime(2026, 11, 29, 19, 1, tzinfo=TZ)
+            res = await manager.async_test_actions(
+                [{"service": "light.turn_on", "target": {"entity_id": "light.living_lamp"}}],
+                schedule_id=sched.id,
+            )
+            self.assertTrue(res["success"])
+            rt_after_ok = manager.build_snapshot()["schedules"][0]["runtime"]
+            self.assertEqual(rt_after_ok["last_run_status"], "success")
+            self.assertIsNone(rt_after_ok["last_run_error"])
 
 
 if __name__ == "__main__":

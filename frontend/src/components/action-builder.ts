@@ -15,6 +15,7 @@ import {
 } from "../utils/action-helpers";
 import "./entity-picker";
 import { renderIcon } from "./ha-icon-bridge";
+import { formatError } from "../utils/error";
 
 @customElement("cs-action-builder")
 export class ActionBuilder extends LitElement {
@@ -247,7 +248,7 @@ export class ActionBuilder extends LitElement {
         ? "Actions executed successfully."
         : `Completed with error: ${res.error}`;
     } catch (err) {
-      this.testFeedback = `Error: ${err instanceof Error ? err.message : String(err)}`;
+      this.testFeedback = `Error: ${formatError(err)}`;
     }
   }
 

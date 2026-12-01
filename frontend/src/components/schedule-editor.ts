@@ -12,8 +12,10 @@ import type {
   TimeSpec,
 } from "../types";
 import { copyToClipboard, slugifyEntityName } from "../utils/clipboard";
+import { formatError } from "../utils/error";
 import { WEEKDAY_LETTER } from "../utils/time-format";
 import "./action-builder";
+import "./area-picker";
 import "./condition-builder";
 import { renderIcon } from "./ha-icon-bridge";
 import "./icon-picker";
@@ -624,7 +626,7 @@ export class ScheduleEditor extends LitElement {
       );
       this._close();
     } catch (err) {
-      this.errorMsg = err instanceof Error ? err.message : String(err);
+      this.errorMsg = formatError(err);
     } finally {
       this.saving = false;
     }
@@ -679,7 +681,7 @@ export class ScheduleEditor extends LitElement {
         this.infoMsg = `Duplicated as "${copy.name}". You still have unsaved changes here — click Save Schedule to keep them.`;
       }
     } catch (err) {
-      this.errorMsg = err instanceof Error ? err.message : String(err);
+      this.errorMsg = formatError(err);
     } finally {
       this.duplicating = false;
     }
@@ -833,24 +835,17 @@ export class ScheduleEditor extends LitElement {
 
             <div>
               <label class="field-label">Area</label>
-              <select
-                class="select"
+              <cs-area-picker
+                .hass=${this.hass}
                 .value=${currentArea}
-                ?disabled=${this.readOnly}
-                @change=${(e: Event) =>
+                .areas=${areas}
+                .disabled=${this.readOnly}
+                @value-changed=${(e: CustomEvent<string | null>) =>
                   (this.draft = {
                     ...this.draft,
-                    area_id: (e.target as HTMLSelectElement).value || null,
+                    area_id: e.detail || null,
                   })}
-              >
-                <option value="" ?selected=${currentArea === ""}>None</option>
-                ${areas.map(
-                  (a) =>
-                    html`<option value=${a.area_id} ?selected=${currentArea === a.area_id}>
-                      ${a.name}
-                    </option>`
-                )}
-              </select>
+              ></cs-area-picker>
             </div>
 
             <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">

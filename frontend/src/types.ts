@@ -88,6 +88,10 @@ export interface ScheduleRuntime {
   last_triggered: string | null;
   conditions_met: boolean;
   resolved_entries: ResolvedEntryInfo[];
+  last_run_status?: "success" | "failed" | null;
+  last_run_error?: string | null;
+  last_run_at?: string | null;
+  issues?: string[];
 }
 
 export interface Schedule {

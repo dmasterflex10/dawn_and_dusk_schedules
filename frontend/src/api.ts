@@ -90,11 +90,17 @@ export class SchedulesApi {
   }
 
   async testActions(
-    actions: ActionSpec[]
-  ): Promise<{ success: boolean; error: string | null }> {
-    return this.hass.callWS<{ success: boolean; error: string | null }>({
+    actions: ActionSpec[],
+    scheduleId?: string
+  ): Promise<{ success: boolean; error: string | null; snapshot?: SchedulesSnapshot }> {
+    return this.hass.callWS<{
+      success: boolean;
+      error: string | null;
+      snapshot?: SchedulesSnapshot;
+    }>({
       type: `${this.domain}/test_actions`,
       actions,
+      ...(scheduleId ? { schedule_id: scheduleId } : {}),
     });
   }
 

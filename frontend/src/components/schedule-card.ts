@@ -37,8 +37,36 @@ export class ScheduleCard extends LitElement {
       .card.active {
         border-color: var(--cs-success);
       }
+      .card.has-issue {
+        border-color: var(--cs-error);
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--cs-error) 35%, transparent),
+          var(--cs-shadow);
+      }
       .card.disabled {
         opacity: 0.65;
+      }
+      .issue-banner {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--cs-error) 45%, transparent);
+        background: color-mix(in srgb, var(--cs-error) 11%, transparent);
+        color: var(--cs-error);
+        font-size: 12px;
+        line-height: 1.35;
+      }
+      .issue-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+      }
+      .issue-item ha-icon,
+      .issue-item svg {
+        flex-shrink: 0;
+        margin-top: 1px;
       }
       .head {
         display: flex;
@@ -209,6 +237,76 @@ export class ScheduleCard extends LitElement {
     }
   }
 
+  private _collectIssues(sched: Schedule): string[] {
+    const issues: string[] = [...(sched.runtime?.issues || [])];
+    const hasStates =
+      Boolean(this.hass?.states) && Object.keys(this.hass!.states).length > 0;
+    const states = this.hass?.states || {};
+    const seenMissing = new Set<string>();
+
+    const addMissingEntity = (eid: string | null | undefined, kind: string) => {
+      if (!hasStates || !eid || states[eid] || seenMissing.has(eid)) return;
+      seenMissing.add(eid);
+      if (issues.some((msg) => msg.includes(`'${eid}'`))) return;
+      issues.push(
+        `${kind} '${eid}' was renamed or removed — this schedule needs to be modified.`
+      );
+    };
+
+    const collectActionEntities = (actions: ActionSpec[] | undefined) => {
+      for (const action of actions || []) {
+        for (const raw of [action.target?.entity_id, action.data?.entity_id]) {
+          if (typeof raw === "string") {
+            addMissingEntity(raw, "Entity");
+          } else if (Array.isArray(raw)) {
+            for (const item of raw) {
+              if (typeof item === "string") addMissingEntity(item, "Entity");
+            }
+          }
+        }
+      }
+    };
+
+    const collectCondEntities = (conds: Schedule["conditions"] | undefined) => {
+      for (const cond of conds || []) {
+        if (
+          (cond.type === "state" ||
+            cond.type === "numeric_state" ||
+            cond.type === "zone") &&
+          cond.entity_id
+        ) {
+          addMissingEntity(cond.entity_id, "Condition entity");
+        }
+        if (cond.type === "zone" && cond.zone && cond.zone.startsWith("zone.")) {
+          addMissingEntity(cond.zone, "Zone");
+        }
+      }
+    };
+
+    if (
+      sched.area_id &&
+      this.hass?.areas &&
+      Object.keys(this.hass.areas).length > 0 &&
+      !this.hass.areas[sched.area_id] &&
+      !issues.some((msg) => msg.includes(`'${sched.area_id}'`))
+    ) {
+      issues.push(
+        `Area '${sched.area_id}' no longer exists — this schedule needs to be modified.`
+      );
+    }
+
+    collectCondEntities(sched.conditions);
+    for (const entry of sched.entries || []) {
+      collectActionEntities(entry.start_actions);
+      collectActionEntities(entry.end_actions);
+      collectActionEntities(entry.actions);
+      collectCondEntities(entry.start_conditions);
+      collectCondEntities(entry.end_conditions);
+    }
+
+    return issues;
+  }
+
   private _extractSharedActions(sched: Schedule): {
     startActions: ActionSpec[];
     endActions: ActionSpec[];
@@ -294,9 +392,15 @@ export class ScheduleCard extends LitElement {
     const showStartRow = startActions.length > 0 || startConditionsCount > 0;
     const showEndRow = endActions.length > 0 || endConditionsCount > 0;
     const entityId = sched.binary_sensor_entity_id || "";
+    const issues = this._collectIssues(sched);
+    const lastRunFailed = rt?.last_run_status === "failed";
+    const lastRunError = rt?.last_run_error || "One or more actions failed to run.";
+    const hasIssue = issues.length > 0 || lastRunFailed;
 
     return html`
-      <article class="card ${isActive ? "active" : ""} ${!sched.enabled ? "disabled" : ""}">
+      <article
+        class="card ${isActive ? "active" : ""} ${hasIssue ? "has-issue" : ""} ${!sched.enabled ? "disabled" : ""}"
+      >
         <div class="head">
           <div class="title-wrap">
             <div class="icon-badge">${renderIcon(sched.icon || "mdi:calendar-clock", 20)}</div>
@@ -325,6 +429,29 @@ export class ScheduleCard extends LitElement {
             <span class="toggle-slider"></span>
           </label>
         </div>
+
+        ${hasIssue
+          ? html`
+              <div class="issue-banner" role="alert">
+                ${lastRunFailed
+                  ? html`
+                      <div class="issue-item">
+                        ${renderIcon("mdi:alert-circle-outline", 15)}
+                        <span><strong>Last run failed:</strong> ${lastRunError}</span>
+                      </div>
+                    `
+                  : ""}
+                ${issues.map(
+                  (msg) => html`
+                    <div class="issue-item">
+                      ${renderIcon("mdi:alert-circle-outline", 15)}
+                      <span>${msg}</span>
+                    </div>
+                  `
+                )}
+              </div>
+            `
+          : ""}
 
         <div class="entries">
           ${sched.entries.map((entry) => {
@@ -423,25 +550,22 @@ export class ScheduleCard extends LitElement {
             </button>
             ${this.permissions?.can_edit
               ? (() => {
-                  const runPhase: "start" | "end" = isActive ? "end" : "start";
-                  const runActions = isActive ? endActions : startActions;
+                  const hasRunnableActions =
+                    startActions.length > 0 || endActions.length > 0;
                   return html`
                     <button
                       type="button"
                       class="btn btn-icon btn-sm"
-                      ?disabled=${runActions.length === 0}
-                      title=${runActions.length === 0
-                        ? isActive
-                          ? "No End Actions configured"
-                          : "No Start Actions configured"
-                        : isActive
-                          ? "Run End Actions now"
-                          : "Run Start Actions now"}
+                      ?disabled=${!hasRunnableActions}
+                      title=${hasRunnableActions
+                        ? "Run actions now"
+                        : "No actions configured"}
                       @click=${() =>
                         this._dispatch("run-schedule-now", {
                           schedule: sched,
-                          phase: runPhase,
-                          actions: runActions,
+                          startActions,
+                          endActions,
+                          hasWindows,
                         })}
                     >
                       ${renderIcon("mdi:play", 14)}

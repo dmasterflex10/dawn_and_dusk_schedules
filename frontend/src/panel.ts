@@ -18,6 +18,7 @@ import { renderIcon } from "./components/ha-icon-bridge";
 import "./components/schedule-card";
 import "./components/schedule-editor";
 import "./components/timeline-view";
+import { formatError } from "./utils/error";
 
 export class CustomSchedulesPanel extends LitElement {
   @property({ attribute: false }) hass?: HomeAssistant;
@@ -39,8 +40,10 @@ export class CustomSchedulesPanel extends LitElement {
   @state() private deletingBusy = false;
   @state() private runningConfirm: {
     schedule: Schedule;
-    phase: "start" | "end";
-    actions: ActionSpec[];
+    startActions: ActionSpec[];
+    endActions: ActionSpec[];
+    hasWindows: boolean;
+    selectedPhase: "start" | "end";
   } | null = null;
   @state() private runningBusy = false;
 
@@ -310,7 +313,7 @@ export class CustomSchedulesPanel extends LitElement {
       this.snapshot = initial;
       this.unsubWs = unsub;
     } catch (err) {
-      this.errorMsg = err instanceof Error ? err.message : String(err);
+      this.errorMsg = formatError(err);
     } finally {
       this.loading = false;
     }
@@ -381,7 +384,7 @@ export class CustomSchedulesPanel extends LitElement {
         e.detail.enabled
       );
     } catch (err) {
-      this.errorMsg = err instanceof Error ? err.message : String(err);
+      this.errorMsg = formatError(err);
     }
   }
 
@@ -412,7 +415,7 @@ export class CustomSchedulesPanel extends LitElement {
         this.selectedTag = "";
       }
     } catch (err) {
-      this.errorMsg = err instanceof Error ? err.message : String(err);
+      this.errorMsg = formatError(err);
       this.deletingSchedule = null;
     } finally {
       this.deletingBusy = false;
@@ -422,26 +425,38 @@ export class CustomSchedulesPanel extends LitElement {
   private _onRunNow(
     e: CustomEvent<{
       schedule: Schedule;
-      phase: "start" | "end";
-      actions: ActionSpec[];
+      startActions: ActionSpec[];
+      endActions: ActionSpec[];
+      hasWindows: boolean;
     }>
   ) {
-    this.runningConfirm = e.detail;
+    const selectedPhase: "start" | "end" =
+      e.detail.startActions.length > 0 ? "start" : "end";
+    this.runningConfirm = {
+      ...e.detail,
+      selectedPhase,
+    };
   }
 
   private async _confirmRunNow(): Promise<void> {
     if (!this.api || !this.runningConfirm) return;
-    const { actions } = this.runningConfirm;
+    const { schedule, startActions, endActions, selectedPhase } = this.runningConfirm;
+    const actions = selectedPhase === "end" ? endActions : startActions;
+    if (actions.length === 0) return;
+
     this.runningBusy = true;
     this.errorMsg = "";
     try {
-      const res = await this.api.testActions(actions);
+      const res = await this.api.testActions(actions, schedule.id);
+      if (res.snapshot) {
+        this.snapshot = res.snapshot;
+      }
       if (!res.success) {
         this.errorMsg = res.error || "Failed to run actions.";
       }
       this.runningConfirm = null;
     } catch (err) {
-      this.errorMsg = err instanceof Error ? err.message : String(err);
+      this.errorMsg = formatError(err);
       this.runningConfirm = null;
     } finally {
       this.runningBusy = false;
@@ -450,11 +465,14 @@ export class CustomSchedulesPanel extends LitElement {
 
   private async _saveSettings(): Promise<void> {
     if (!this.api) return;
+    this.errorMsg = "";
     try {
-      this.snapshot = await this.api.updateSettings(this.settingsDraft);
+      this.snapshot = await this.api.updateSettings({
+        non_admin_permission: this.settingsDraft.non_admin_permission || "full",
+      });
       this.settingsOpen = false;
     } catch (err) {
-      this.errorMsg = err instanceof Error ? err.message : String(err);
+      this.errorMsg = formatError(err);
     }
   }
 
@@ -773,7 +791,17 @@ export class CustomSchedulesPanel extends LitElement {
 
       ${this.runningConfirm
         ? (() => {
-            const { schedule, phase, actions } = this.runningConfirm;
+            const { schedule, startActions, endActions, hasWindows, selectedPhase } =
+              this.runningConfirm;
+            const activeActions =
+              selectedPhase === "end" ? endActions : startActions;
+            const showPhaseChooser =
+              hasWindows || (startActions.length > 0 && endActions.length > 0);
+            const runLabel = showPhaseChooser
+              ? selectedPhase === "end"
+                ? "Run End Actions"
+                : "Run Start Actions"
+              : "Run Actions";
             return html`
               <div
                 class="modal-backdrop"
@@ -785,20 +813,57 @@ export class CustomSchedulesPanel extends LitElement {
                     <div class="run-icon">${renderIcon("mdi:play", 22)}</div>
                     <div>
                       <strong style="font-size:16px;">
-                        Run ${phase === "end" ? "End" : "Start"} Actions for "${schedule.name}"?
+                        Run Actions for "${schedule.name}"
                       </strong>
                       <div style="font-size:12px; color:var(--cs-text-muted); margin-top:2px;">
-                        ${phase === "end"
-                          ? "This routine is currently active — confirm to run its End Actions right now."
-                          : "Confirm to run this routine's Start Actions right now."}
+                        ${showPhaseChooser
+                          ? "Choose whether to run the Start Actions or End Actions right now."
+                          : "Confirm to run this routine's actions right now."}
                       </div>
                     </div>
                   </div>
 
+                  ${showPhaseChooser
+                    ? html`
+                        <div class="seg" style="width:100%;">
+                          <button
+                            type="button"
+                            style="flex:1; justify-content:center;"
+                            class=${selectedPhase === "start" ? "active" : ""}
+                            ?disabled=${this.runningBusy || startActions.length === 0}
+                            @click=${() =>
+                              (this.runningConfirm = {
+                                ...this.runningConfirm!,
+                                selectedPhase: "start",
+                              })}
+                          >
+                            Start Actions (${startActions.length})
+                          </button>
+                          <button
+                            type="button"
+                            style="flex:1; justify-content:center;"
+                            class=${selectedPhase === "end" ? "active" : ""}
+                            ?disabled=${this.runningBusy || endActions.length === 0}
+                            @click=${() =>
+                              (this.runningConfirm = {
+                                ...this.runningConfirm!,
+                                selectedPhase: "end",
+                              })}
+                          >
+                            End Actions (${endActions.length})
+                          </button>
+                        </div>
+                      `
+                    : ""}
+
                   <div class="run-actions-list">
-                    ${actions.map(
-                      (a) => html`<span class="pill">${summarizeAction(a, this.hass)}</span>`
-                    )}
+                    ${activeActions.length > 0
+                      ? activeActions.map(
+                          (a) => html`<span class="pill">${summarizeAction(a, this.hass)}</span>`
+                        )
+                      : html`<span style="font-size:12px; color:var(--cs-text-muted);">
+                          No actions configured for this phase.
+                        </span>`}
                   </div>
 
                   <div style="display:flex; justify-content:flex-end; gap:8px;">
@@ -813,10 +878,10 @@ export class CustomSchedulesPanel extends LitElement {
                     <button
                       type="button"
                       class="btn btn-primary"
-                      ?disabled=${this.runningBusy}
+                      ?disabled=${this.runningBusy || activeActions.length === 0}
                       @click=${this._confirmRunNow}
                     >
-                      ${this.runningBusy ? "Running..." : "Run Now"}
+                      ${this.runningBusy ? "Running..." : runLabel}
                     </button>
                   </div>
                 </div>

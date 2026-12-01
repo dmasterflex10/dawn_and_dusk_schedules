@@ -19,7 +19,7 @@ from .const import (
     SIGNAL_SCHEDULE_STATE_CHANGED,
     SIGNAL_SCHEDULES_UPDATED,
 )
-from .engine import ScheduleManager
+from .engine import ScheduleManager, sync_schedule_device_area
 
 
 async def async_setup_entry(
@@ -115,6 +115,9 @@ class ScheduleActiveBinarySensor(BinarySensorEntity):
             "last_triggered": rt.last_triggered,
             "conditions_met": rt.conditions_met,
             "resolved_entries": rt.resolved_entries,
+            "last_run_status": rt.last_run_status,
+            "last_run_error": rt.last_run_error,
+            "issues": rt.issues,
         }
 
     async def async_added_to_hass(self) -> None:
@@ -133,3 +136,6 @@ class ScheduleActiveBinarySensor(BinarySensorEntity):
                 self.hass, SIGNAL_SCHEDULES_UPDATED, _handle_update
             )
         )
+        sched = self._manager.get_schedule(self._schedule_id)
+        if sched is not None:
+            sync_schedule_device_area(self.hass, sched.id, sched.area_id)

@@ -321,6 +321,7 @@ def ws_preview_sun(
     {
         vol.Required("type"): f"{DOMAIN}/test_actions",
         vol.Required("actions"): [dict],
+        vol.Optional("schedule_id"): str,
     }
 )
 @websocket_api.async_response
@@ -338,7 +339,10 @@ async def ws_test_actions(
 
     _entry, manager = _get_entry_and_manager(hass)
     try:
-        result = await manager.async_test_actions(msg["actions"])
+        schedule_id = msg.get("schedule_id")
+        result = await manager.async_test_actions(msg["actions"], schedule_id=schedule_id)
+        if schedule_id:
+            result["snapshot"] = _build_full_payload(hass, connection)
         connection.send_result(msg["id"], result)
     except ValueError as exc:
         connection.send_error(msg["id"], "invalid_format", str(exc))
@@ -364,14 +368,18 @@ async def ws_settings_update(
         )
         return
 
-    entry, _manager = _get_entry_and_manager(hass)
-    new_options = dict(entry.options)
-    for key in (CONF_NON_ADMIN_PERMISSION, CONF_PANEL_TITLE, CONF_PANEL_ICON):
-        if key in msg and msg[key] is not None:
-            new_options[key] = msg[key]
+    try:
+        entry, manager = _get_entry_and_manager(hass)
+        new_options = dict(entry.options)
+        for key in (CONF_NON_ADMIN_PERMISSION, CONF_PANEL_TITLE, CONF_PANEL_ICON):
+            if key in msg and msg[key] is not None:
+                new_options[key] = msg[key]
 
-    hass.config_entries.async_update_entry(entry, options=new_options)
-    connection.send_result(msg["id"], _build_full_payload(hass, connection))
+        hass.config_entries.async_update_entry(entry, options=new_options)
+        manager.notify_settings_changed()
+        connection.send_result(msg["id"], _build_full_payload(hass, connection))
+    except Exception as exc:
+        connection.send_error(msg["id"], "unknown_error", str(exc))
 
 
 def _pick_unique_entity_id(

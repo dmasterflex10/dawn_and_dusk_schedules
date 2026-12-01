@@ -62,6 +62,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = {
         "entry": entry,
         "manager": manager,
+        "panel_title": entry.options.get(CONF_PANEL_TITLE, DEFAULT_PANEL_TITLE),
+        "panel_icon": entry.options.get(CONF_PANEL_ICON, DEFAULT_PANEL_ICON),
     }
 
     async_register_websocket_commands(hass)
@@ -74,7 +76,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload integration when options (title, icon, or permissions) change."""
+    """Reload integration only when panel title/icon changed; otherwise notify listeners."""
+    entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    new_title = entry.options.get(CONF_PANEL_TITLE, DEFAULT_PANEL_TITLE)
+    new_icon = entry.options.get(CONF_PANEL_ICON, DEFAULT_PANEL_ICON)
+    if (
+        isinstance(entry_data, dict)
+        and entry_data.get("panel_title") == new_title
+        and entry_data.get("panel_icon") == new_icon
+    ):
+        manager = entry_data.get("manager")
+        if manager is not None:
+            manager.notify_settings_changed()
+        return
+
     await hass.config_entries.async_reload(entry.entry_id)
 
 

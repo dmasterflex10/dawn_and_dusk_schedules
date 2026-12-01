@@ -360,7 +360,11 @@ export function createMockHass() {
         return { today: res, next: res } as T;
       }
       if (type.endsWith("/test_actions")) {
-        return { success: true, error: null } as T;
+        return {
+          success: true,
+          error: null,
+          ...(msg.schedule_id ? { snapshot: buildSnapshot() } : {}),
+        } as T;
       }
       if (type.endsWith("/toggle")) {
         schedules = schedules.map((s) =>

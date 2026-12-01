@@ -8,6 +8,7 @@ import logging
 from typing import Any, Callable
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.storage import Store
@@ -53,6 +54,10 @@ class ScheduleRuntimeState:
     last_triggered: str | None = None
     conditions_met: bool = True
     resolved_entries: list[dict[str, Any]] = field(default_factory=list)
+    last_run_status: str | None = None
+    last_run_error: str | None = None
+    last_run_at: str | None = None
+    issues: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -63,6 +68,10 @@ class ScheduleRuntimeState:
             "last_triggered": self.last_triggered,
             "conditions_met": self.conditions_met,
             "resolved_entries": list(self.resolved_entries),
+            "last_run_status": self.last_run_status,
+            "last_run_error": self.last_run_error,
+            "last_run_at": self.last_run_at,
+            "issues": list(self.issues),
         }
 
 
@@ -71,6 +80,24 @@ def make_run_history_key(
 ) -> str:
     """Create a deterministic key identifying one scheduled occurrence."""
     return f"{schedule_id}:{entry_id}:{occurrence_dt.isoformat()}"
+
+
+def sync_schedule_device_area(
+    hass: HomeAssistant, schedule_id: str, area_id: str | None
+) -> None:
+    """Ensure the HA device for `schedule_id` shares `area_id` (or clears it)."""
+    dev_reg = dr.async_get(hass)
+    device = dev_reg.async_get_device(identifiers={(DOMAIN, schedule_id)})
+    if device is None:
+        return
+    target_area = area_id or None
+    if target_area is not None:
+        area_reg = ar.async_get(hass)
+        valid_areas = {a.id for a in area_reg.async_list_areas()}
+        if target_area not in valid_areas:
+            return
+    if getattr(device, "area_id", None) != target_area:
+        dev_reg.async_update_device(device.id, area_id=target_area)
 
 
 class ScheduleManager:
@@ -127,6 +154,11 @@ class ScheduleManager:
                 self._subscribers.remove(cb)
 
         return _unsub
+
+    @callback
+    def notify_settings_changed(self) -> None:
+        """Broadcast updated settings/permissions to active listeners without reloading."""
+        self._notify_listeners()
 
     @callback
     def _notify_listeners(self, schedule_id: str | None = None) -> None:
@@ -312,8 +344,160 @@ class ScheduleManager:
         if history_dirty:
             await self.async_save()
 
+        for sched in list(self._schedules.values()):
+            self._refresh_runtime_health(sched, self.get_runtime(sched.id))
+
         self._arm_next_timers(now)
         self._notify_listeners()
+
+    @staticmethod
+    def _as_str_list(val: Any) -> list[str]:
+        if isinstance(val, str):
+            return [val] if val.strip() else []
+        if isinstance(val, (list, tuple, set)):
+            return [str(v) for v in val if isinstance(v, str) and v.strip()]
+        return []
+
+    def _get_last_run_info(
+        self, schedule_id: str
+    ) -> tuple[str | None, str | None, str | None]:
+        prefix = f"{schedule_id}:"
+        best_dt: datetime | None = None
+        best_rec: RunRecord | None = None
+        for key, rec in self._run_history.items():
+            if not key.startswith(prefix):
+                continue
+            if rec.status not in (RUN_STATUS_SUCCESS, RUN_STATUS_FAILED):
+                continue
+            try:
+                ran_dt = datetime.fromisoformat(rec.ran_at)
+                if ran_dt.tzinfo is None:
+                    ran_dt = ran_dt.replace(tzinfo=self.location.tzinfo)
+            except ValueError:
+                continue
+            if best_dt is None or ran_dt >= best_dt:
+                best_dt = ran_dt
+                best_rec = rec
+        if best_rec is None:
+            return None, None, None
+        return (
+            best_rec.status,
+            best_rec.error if best_rec.status == RUN_STATUS_FAILED else None,
+            best_rec.ran_at,
+        )
+
+    def _detect_schedule_issues(self, sched: Schedule) -> list[str]:
+        issues: list[str] = []
+        seen: set[str] = set()
+
+        def _add_issue(msg: str) -> None:
+            if msg not in seen:
+                seen.add(msg)
+                issues.append(msg)
+
+        states_obj = getattr(self.hass, "states", None)
+        if states_obj is not None and hasattr(states_obj, "async_entity_ids"):
+            has_states = len(states_obj.async_entity_ids()) > 0
+        else:
+            has_states = bool(getattr(states_obj, "_data", None))
+
+        services_obj = getattr(self.hass, "services", None)
+        has_services = bool(
+            services_obj is not None
+            and hasattr(services_obj, "has_service")
+            and hasattr(services_obj, "async_services")
+            and services_obj.async_services()
+        )
+
+        area_reg = ar.async_get(self.hass)
+        valid_areas = (
+            {a.id for a in area_reg.async_list_areas()}
+            if area_reg is not None and hasattr(area_reg, "async_list_areas")
+            else set()
+        )
+        has_areas = bool(valid_areas)
+
+        dev_reg = dr.async_get(self.hass)
+        has_devices = bool(
+            dev_reg is not None
+            and getattr(dev_reg, "devices", None)
+            and hasattr(dev_reg, "async_get")
+        )
+
+        if sched.area_id and has_areas and sched.area_id not in valid_areas:
+            _add_issue(
+                f"Area '{sched.area_id}' no longer exists — this schedule needs to be modified."
+            )
+
+        def _check_actions(actions: list[ActionSpec]) -> None:
+            for action in actions:
+                if has_services and "." in action.service:
+                    domain, service = action.service.split(".", 1)
+                    if not services_obj.has_service(domain, service):
+                        _add_issue(
+                            f"Action '{action.service}' is no longer available — this schedule needs to be modified."
+                        )
+                if has_states:
+                    for eid in (
+                        *self._as_str_list(action.target.get("entity_id")),
+                        *self._as_str_list(action.data.get("entity_id")),
+                    ):
+                        if states_obj.get(eid) is None:
+                            _add_issue(
+                                f"Entity '{eid}' was renamed or removed — this schedule needs to be modified."
+                            )
+                if has_areas:
+                    for aid in (
+                        *self._as_str_list(action.target.get("area_id")),
+                        *self._as_str_list(action.data.get("area_id")),
+                    ):
+                        if aid not in valid_areas:
+                            _add_issue(
+                                f"Target area '{aid}' no longer exists — this schedule needs to be modified."
+                            )
+                if has_devices:
+                    for did in (
+                        *self._as_str_list(action.target.get("device_id")),
+                        *self._as_str_list(action.data.get("device_id")),
+                    ):
+                        if dev_reg.async_get(did) is None:
+                            _add_issue(
+                                f"Target device '{did}' no longer exists — this schedule needs to be modified."
+                            )
+
+        def _check_conditions(conditions: list[Any]) -> None:
+            if not has_states:
+                return
+            for cond in conditions:
+                if cond.type in ("state", "numeric_state", "zone") and cond.entity_id:
+                    if states_obj.get(cond.entity_id) is None:
+                        _add_issue(
+                            f"Condition entity '{cond.entity_id}' was renamed or removed — this schedule needs to be modified."
+                        )
+                if cond.type == "zone" and cond.zone and cond.zone.startswith("zone."):
+                    if states_obj.get(cond.zone) is None:
+                        _add_issue(
+                            f"Zone '{cond.zone}' was renamed or removed — this schedule needs to be modified."
+                        )
+
+        _check_conditions(sched.conditions)
+        for entry in sched.entries:
+            _check_actions(entry.start_actions)
+            _check_actions(entry.end_actions)
+            _check_actions(entry.actions)
+            _check_conditions(entry.start_conditions)
+            _check_conditions(entry.end_conditions)
+
+        return issues
+
+    def _refresh_runtime_health(
+        self, sched: Schedule, rt: ScheduleRuntimeState
+    ) -> None:
+        status, err, ran_at = self._get_last_run_info(sched.id)
+        rt.last_run_status = status
+        rt.last_run_error = err
+        rt.last_run_at = ran_at
+        rt.issues = self._detect_schedule_issues(sched)
 
     def _compute_next_trigger_iso(
         self, schedule: Schedule, now: datetime
@@ -619,6 +803,7 @@ class ScheduleManager:
         sched = Schedule.from_dict(data)
         self._schedules[sched.id] = sched
         await self.async_save()
+        sync_schedule_device_area(self.hass, sched.id, sched.area_id)
         await self.async_reconcile(run_catchup=True, target_schedule_ids={sched.id})
         return sched
 
@@ -638,7 +823,15 @@ class ScheduleManager:
         updated = Schedule.from_dict(merged)
         was_enabled = existing.enabled
         self._schedules[schedule_id] = updated
+        if "entries" in payload:
+            for key in [
+                k
+                for k, rec in self._run_history.items()
+                if k.startswith(f"{schedule_id}:") and rec.status == RUN_STATUS_FAILED
+            ]:
+                self._run_history.pop(key, None)
         await self.async_save()
+        sync_schedule_device_area(self.hass, schedule_id, updated.area_id)
         # Run catch-up if schedule was just enabled or edited while active
         await self.async_reconcile(
             run_catchup=(not was_enabled and updated.enabled) or updated.enabled,
@@ -668,10 +861,29 @@ class ScheduleManager:
         next_enabled = (not existing.enabled) if enabled is None else bool(enabled)
         return await self.async_update_schedule(schedule_id, {"enabled": next_enabled})
 
-    async def async_test_actions(self, actions_raw: list[dict[str, Any]]) -> dict[str, Any]:
-        """Immediately execute arbitrary ActionSpecs for editor testing."""
+    async def async_test_actions(
+        self, actions_raw: list[dict[str, Any]], schedule_id: str | None = None
+    ) -> dict[str, Any]:
+        """Immediately execute arbitrary ActionSpecs for editor testing or manual runs."""
         actions = [ActionSpec.from_dict(a) for a in actions_raw]
-        ok, err = await self._execute_actions(actions, "Test Run")
+        sched = self._schedules.get(schedule_id) if schedule_id else None
+        ok, err = await self._execute_actions(
+            actions, sched.name if sched else "Test Run"
+        )
+        if sched is not None:
+            now = self.now()
+            key = f"{sched.id}:manual:{now.isoformat()}"
+            self._run_history[key] = RunRecord(
+                status=RUN_STATUS_SUCCESS if ok else RUN_STATUS_FAILED,
+                ran_at=now.isoformat(),
+                error=err,
+            )
+            rt = self.get_runtime(sched.id)
+            if ok:
+                rt.last_triggered = now.isoformat()
+            await self.async_save()
+            self._refresh_runtime_health(sched, rt)
+            self._notify_listeners(sched.id)
         return {"success": ok, "error": err}
 
     def preview_time_spec(
@@ -706,6 +918,7 @@ class ScheduleManager:
         schedules_out: list[dict[str, Any]] = []
         for sched in self._schedules.values():
             rt = self.get_runtime(sched.id)
+            self._refresh_runtime_health(sched, rt)
             schedules_out.append(
                 {
                     **sched.to_dict(),

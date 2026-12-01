@@ -73,6 +73,8 @@ const FALLBACK_PATHS: Record<string, string> = {
     "M3 12h4a5 5 0 0 1 10 0h4v2H3v-2m9-9v4h3l-4 4-4-4h3V3h2M2 16h20v2H2v-2Z",
   "mdi:weather-sunset-down":
     "M3 12h4a5 5 0 0 1 10 0h4v2H3v-2m9-9 4 4h-3v3h-2V7H8l4-4M2 16h20v2H2v-2Z",
+  "mdi:alert-circle-outline":
+    "M11 15h2v2h-2v-2m0-8h2v6h-2V7m1-5C6.47 2 2 6.5 2 12a10 10 0 0 0 10 10 10 10 0 0 0 10-10A10 10 0 0 0 12 2m0 18a8 8 0 0 1-8-8 8 8 0 0 1 8-8 8 8 0 0 1 8 8 8 8 0 0 1-8 8Z",
 };
 
 /**
