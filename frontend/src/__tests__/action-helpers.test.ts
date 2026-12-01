@@ -10,7 +10,10 @@ import {
   rgbToHex,
   summarizeAction,
 } from "../utils/action-helpers";
-import { slugifyEntityName } from "../utils/clipboard";
+import {
+  doesEntityMatchScheduleName,
+  slugifyEntityName,
+} from "../utils/clipboard";
 
 describe("action-helpers", () => {
   it("builds domain-aware default actions without forcing light brightness", () => {
@@ -150,9 +153,35 @@ describe("action-helpers", () => {
     expect(summarizeAction(personAct)).toBe("person.alex · No action selected");
   });
 
-  it("slugifies schedule names to match Home Assistant entity IDs", () => {
+  it("slugifies schedule names and matches entity IDs case-insensitively", () => {
     expect(slugifyEntityName("Evening Living Room")).toBe("evening_living_room");
     expect(slugifyEntityName("  Porch Light #1! ")).toBe("porch_light_1");
+    expect(slugifyEntityName("Dom’s Café Lights")).toBe("doms_cafe_lights");
+
+    expect(
+      doesEntityMatchScheduleName(
+        "binary_sensor.evening_living_room_active",
+        "binary_sensor",
+        "active",
+        "EVENING LIVING ROOM"
+      )
+    ).toBe(true);
+    expect(
+      doesEntityMatchScheduleName(
+        "switch.doms_lights_enabled",
+        "switch",
+        "enabled",
+        "Dom's Lights"
+      )
+    ).toBe(true);
+    expect(
+      doesEntityMatchScheduleName(
+        "binary_sensor.old_lights_active",
+        "binary_sensor",
+        "active",
+        "Evening Lights"
+      )
+    ).toBe(false);
   });
 
   it("extracts supported climate presets, formats labels, summarizes, and builds opposites", () => {

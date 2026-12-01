@@ -110,6 +110,7 @@ export interface Schedule {
   updated_at: string;
   binary_sensor_entity_id?: string | null;
   switch_entity_id?: string | null;
+  entities_match_name?: boolean;
   runtime?: ScheduleRuntime;
 }
 

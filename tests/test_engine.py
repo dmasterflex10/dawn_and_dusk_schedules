@@ -35,6 +35,7 @@ from custom_components.dawn_and_dusk_schedules.models import (  # noqa: E402
     TimeSpec,
 )
 from custom_components.dawn_and_dusk_schedules.websocket_api import (  # noqa: E402
+    _attach_entity_ids,
     get_user_permissions,
     rename_schedule_entities,
 )
@@ -703,6 +704,62 @@ class TestScheduleEngine(unittest.IsolatedAsyncioTestCase):
                 ),
             ],
         )
+
+    def test_attach_entity_ids_sets_entities_match_name_accurately(self) -> None:
+        hass = FakeHass()
+        entities = {
+            "binary_sensor.evening_lamps_active": (
+                "binary_sensor",
+                "dawn_and_dusk_schedules_s1_active",
+            ),
+            "switch.evening_lamps_enabled": (
+                "switch",
+                "dawn_and_dusk_schedules_s1_enabled",
+            ),
+            "binary_sensor.evening_lamps_active_2": (
+                "binary_sensor",
+                "dawn_and_dusk_schedules_s2_active",
+            ),
+            "switch.evening_lamps_enabled_2": (
+                "switch",
+                "dawn_and_dusk_schedules_s2_enabled",
+            ),
+            "binary_sensor.old_name_active": (
+                "binary_sensor",
+                "dawn_and_dusk_schedules_s3_active",
+            ),
+            "switch.old_name_enabled": (
+                "switch",
+                "dawn_and_dusk_schedules_s3_enabled",
+            ),
+        }
+
+        class _FakeEntReg:
+            def async_get_entity_id(self, domain: str, _plat: str, uid: str) -> str | None:
+                for eid, (d, u) in entities.items():
+                    if d == domain and u == uid:
+                        return eid
+                return None
+
+            def async_get(self, entity_id: str) -> object | None:
+                return entities.get(entity_id)
+
+        snapshot = {
+            "schedules": [
+                {"id": "s1", "name": "EVENING LAMPS"},
+                {"id": "s2", "name": "Evening Lamps"},
+                {"id": "s3", "name": "New Name"},
+            ]
+        }
+        with patch(
+            "custom_components.dawn_and_dusk_schedules.websocket_api.er.async_get",
+            return_value=_FakeEntReg(),
+        ):
+            enriched = _attach_entity_ids(hass, snapshot)
+
+        self.assertTrue(enriched["schedules"][0]["entities_match_name"])
+        self.assertTrue(enriched["schedules"][1]["entities_match_name"])
+        self.assertFalse(enriched["schedules"][2]["entities_match_name"])
 
 
 if __name__ == "__main__":

@@ -74,12 +74,33 @@ def _attach_entity_ids(hass: HomeAssistant, snapshot: dict[str, Any]) -> dict[st
     ent_reg = er.async_get(hass)
     for sched in snapshot.get("schedules", []):
         sid = sched["id"]
-        sched["binary_sensor_entity_id"] = ent_reg.async_get_entity_id(
+        cur_bs = ent_reg.async_get_entity_id(
             "binary_sensor", DOMAIN, f"{DOMAIN}_{sid}_active"
         )
-        sched["switch_entity_id"] = ent_reg.async_get_entity_id(
+        cur_sw = ent_reg.async_get_entity_id(
             "switch", DOMAIN, f"{DOMAIN}_{sid}_enabled"
         )
+        sched["binary_sensor_entity_id"] = cur_bs
+        sched["switch_entity_id"] = cur_sw
+
+        slug = slugify(sched.get("name") or "")
+        if slug and (cur_bs or cur_sw):
+            matches = True
+            if cur_bs:
+                expected_bs = _pick_unique_entity_id(
+                    ent_reg, "binary_sensor", f"{slug}_active", cur_bs
+                )
+                if cur_bs.lower() != expected_bs.lower():
+                    matches = False
+            if cur_sw:
+                expected_sw = _pick_unique_entity_id(
+                    ent_reg, "switch", f"{slug}_enabled", cur_sw
+                )
+                if cur_sw.lower() != expected_sw.lower():
+                    matches = False
+            sched["entities_match_name"] = matches
+        else:
+            sched["entities_match_name"] = True
     return snapshot
 
 

@@ -11,7 +11,11 @@ import type {
   ScheduleEntry,
   TimeSpec,
 } from "../types";
-import { copyToClipboard, slugifyEntityName } from "../utils/clipboard";
+import {
+  copyToClipboard,
+  doesEntityMatchScheduleName,
+  slugifyEntityName,
+} from "../utils/clipboard";
 import { formatError } from "../utils/error";
 import { WEEKDAY_LETTER } from "../utils/time-format";
 import "./action-builder";
@@ -481,13 +485,26 @@ export class ScheduleEditor extends LitElement {
   }
 
   private _hasNameEntityMismatch(): boolean {
-    const slug = slugifyEntityName((this.draft.name || "").trim());
+    const cleanName = (this.draft.name || "").trim();
+    const slug = slugifyEntityName(cleanName);
     if (!slug) return false;
-    const expectedBs = `binary_sensor.${slug}_active`;
-    const expectedSw = `switch.${slug}_enabled`;
-    return Boolean(
-      (this.currentBinarySensorId && this.currentBinarySensorId !== expectedBs) ||
-        (this.currentSwitchId && this.currentSwitchId !== expectedSw)
+    const savedSlug = slugifyEntityName((this.schedule?.name || "").trim());
+    if (this.schedule?.entities_match_name === true && slug === savedSlug) {
+      return false;
+    }
+    return !(
+      doesEntityMatchScheduleName(
+        this.currentBinarySensorId,
+        "binary_sensor",
+        "active",
+        cleanName
+      ) &&
+      doesEntityMatchScheduleName(
+        this.currentSwitchId,
+        "switch",
+        "enabled",
+        cleanName
+      )
     );
   }
 
@@ -1136,12 +1153,23 @@ export class ScheduleEditor extends LitElement {
                   const slug = slugifyEntityName(cleanName);
                   const expectedBs = slug ? `binary_sensor.${slug}_active` : "";
                   const expectedSw = slug ? `switch.${slug}_enabled` : "";
-                  const nameDiffers = Boolean(
-                    slug &&
-                      ((this.currentBinarySensorId &&
-                        this.currentBinarySensorId !== expectedBs) ||
-                        (this.currentSwitchId && this.currentSwitchId !== expectedSw))
-                  );
+                  const nameDiffers = this._hasNameEntityMismatch();
+                  const bsDiffers =
+                    nameDiffers &&
+                    !doesEntityMatchScheduleName(
+                      this.currentBinarySensorId,
+                      "binary_sensor",
+                      "active",
+                      cleanName
+                    );
+                  const swDiffers =
+                    nameDiffers &&
+                    !doesEntityMatchScheduleName(
+                      this.currentSwitchId,
+                      "switch",
+                      "enabled",
+                      cleanName
+                    );
                   const renameQueued = this.pendingEntityRename && nameDiffers;
                   return html`
                     <div class="entity-strip">
@@ -1177,7 +1205,7 @@ export class ScheduleEditor extends LitElement {
                             <div class="entity-row">
                               <div>
                                 <code>${this.currentBinarySensorId}</code>
-                                ${renameQueued && expectedBs && expectedBs !== this.currentBinarySensorId
+                                ${renameQueued && expectedBs && bsDiffers
                                   ? html`<div class="entity-rename-target">→ <code>${expectedBs}</code></div>`
                                   : ""}
                               </div>
@@ -1198,7 +1226,7 @@ export class ScheduleEditor extends LitElement {
                             <div class="entity-row">
                               <div>
                                 <code>${this.currentSwitchId}</code>
-                                ${renameQueued && expectedSw && expectedSw !== this.currentSwitchId
+                                ${renameQueued && expectedSw && swDiffers
                                   ? html`<div class="entity-rename-target">→ <code>${expectedSw}</code></div>`
                                   : ""}
                               </div>

@@ -157,12 +157,6 @@ export class ActionBuilder extends LitElement {
         color: var(--cs-text-muted);
         cursor: pointer;
       }
-      .control-box-disabled {
-        opacity: 0.45;
-      }
-      .control-box-disabled .toggle-label {
-        cursor: not-allowed;
-      }
       .preset-notice {
         display: flex;
         align-items: center;
@@ -667,13 +661,13 @@ export class ActionBuilder extends LitElement {
               <option value="off" ?selected=${hvac === "off"}>Off</option>
             </select>
           </div>
-          <div class="control-box ${usePreset ? "control-box-disabled" : ""}">
+          <div class="control-box">
             <div class="control-box-head">
               <label class="toggle-label">
                 <input
                   type="checkbox"
                   .checked=${useTemp}
-                  ?disabled=${this.disabled || usePreset}
+                  ?disabled=${this.disabled}
                   @change=${(e: Event) => {
                     const checked = (e.target as HTMLInputElement).checked;
                     const nextData: Record<string, unknown> = {
@@ -708,7 +702,7 @@ export class ActionBuilder extends LitElement {
                     type="number"
                     step="0.5"
                     .value=${String(temp)}
-                    ?disabled=${this.disabled || usePreset}
+                    ?disabled=${this.disabled}
                     @change=${(e: Event) =>
                       this._updateAt(index, {
                         ...action,
@@ -723,13 +717,13 @@ export class ActionBuilder extends LitElement {
                 `
               : ""}
           </div>
-          <div class="control-box ${useTemp ? "control-box-disabled" : ""}">
+          <div class="control-box">
             <div class="control-box-head">
               <label class="toggle-label">
                 <input
                   type="checkbox"
                   .checked=${usePreset}
-                  ?disabled=${this.disabled || useTemp}
+                  ?disabled=${this.disabled}
                   @change=${(e: Event) => {
                     const input = e.target as HTMLInputElement;
                     const checked = input.checked;
@@ -776,7 +770,7 @@ export class ActionBuilder extends LitElement {
                   <select
                     class="select"
                     .value=${activePreset}
-                    ?disabled=${this.disabled || useTemp}
+                    ?disabled=${this.disabled}
                     @change=${(e: Event) => {
                       const nextPreset = (e.target as HTMLSelectElement).value;
                       const nextData: Record<string, unknown> = {

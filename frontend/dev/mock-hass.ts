@@ -7,6 +7,10 @@ import type {
   SolarProfile,
   TimeSpec,
 } from "../src/types";
+import {
+  doesEntityMatchScheduleName,
+  slugifyEntityName,
+} from "../src/utils/clipboard";
 
 const BASE_SOLAR_TIMES: Record<string, string> = {
   astronomical_dawn: "05:31",
@@ -259,6 +263,19 @@ export function createMockHass() {
     const now = new Date();
     const enriched = schedules.map((s) => ({
       ...s,
+      entities_match_name:
+        doesEntityMatchScheduleName(
+          s.binary_sensor_entity_id,
+          "binary_sensor",
+          "active",
+          s.name
+        ) &&
+        doesEntityMatchScheduleName(
+          s.switch_entity_id,
+          "switch",
+          "enabled",
+          s.name
+        ),
       runtime: {
         is_active: s.id === "evening_living" && s.enabled,
         active_entry_id: s.id === "evening_living" ? "e1" : null,
@@ -393,11 +410,12 @@ export function createMockHass() {
       if (type.endsWith("/create")) {
         const raw = JSON.parse(JSON.stringify(msg.schedule)) as Partial<Schedule>;
         const id = `sched_${Date.now().toString(36)}`;
+        const slug = slugifyEntityName(String(raw.name || "")) || id;
         const created: Schedule = {
           ...(raw as Schedule),
           id,
-          binary_sensor_entity_id: `binary_sensor.${id}_active`,
-          switch_entity_id: `switch.${id}_enabled`,
+          binary_sensor_entity_id: `binary_sensor.${slug}_active`,
+          switch_entity_id: `switch.${slug}_enabled`,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
