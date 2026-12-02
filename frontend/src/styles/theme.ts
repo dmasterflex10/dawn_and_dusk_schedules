@@ -83,6 +83,7 @@ export const sharedStyles = css`
 
   .btn-sm {
     padding: 4px 9px;
+    min-height: 32px;
     font-size: 12px;
   }
 

@@ -162,6 +162,38 @@ export class TimelineView extends LitElement {
         z-index: 3;
         white-space: nowrap;
       }
+      .point-pin::before {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: -5px;
+        bottom: -5px;
+        width: 2px;
+        transform: translateX(-50%);
+        background: var(--cs-accent);
+        border-radius: 2px;
+        pointer-events: none;
+        z-index: 0;
+      }
+      .point-pin::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 1px;
+        bottom: 1px;
+        width: 2px;
+        transform: translateX(-50%);
+        background: rgba(255, 255, 255, 0.35);
+        pointer-events: none;
+        z-index: 1;
+      }
+      .point-pin > * {
+        position: relative;
+        z-index: 2;
+      }
+      .point-pin.disabled {
+        opacity: 0.4;
+      }
       .weekly-grid {
         display: flex;
         flex-direction: column;
@@ -423,7 +455,7 @@ export class TimelineView extends LitElement {
                           title="${seg.schedule.name}: ${seg.startLabel}"
                           @click=${() => this._edit(seg.schedule)}
                         >
-                          ${seg.schedule.name} (${seg.startLabel})
+                          <span>${seg.schedule.name} (${seg.startLabel})</span>
                         </div>
                       `
                     : html`

@@ -126,6 +126,7 @@ export class ScheduleEditor extends LitElement {
   @state() private currentBinarySensorId = "";
   @state() private currentSwitchId = "";
   @state() private renameModalOpen = false;
+  @state() private discardModalOpen = false;
   @state() private pendingEntityRename = false;
   @state() private duplicating = false;
   @state() private infoMsg = "";
@@ -351,6 +352,16 @@ export class ScheduleEditor extends LitElement {
         background: var(--cs-warning);
         filter: brightness(1.06);
       }
+      .btn-danger-solid {
+        background: var(--cs-error);
+        color: #ffffff;
+        border-color: var(--cs-error);
+        font-weight: 600;
+      }
+      .btn-danger-solid:hover:not(:disabled) {
+        background: var(--cs-error);
+        filter: brightness(1.08);
+      }
       @media (max-width: 640px), (pointer: coarse) {
         .day-btn {
           width: 38px;
@@ -447,6 +458,7 @@ export class ScheduleEditor extends LitElement {
       this.creatingGroup = false;
       this.newGroupName = "";
       this.renameModalOpen = false;
+      this.discardModalOpen = false;
       this.pendingEntityRename = false;
       this.duplicating = false;
       this.errorMsg = "";
@@ -517,6 +529,14 @@ export class ScheduleEditor extends LitElement {
 
   private _close(): void {
     this.dispatchEvent(new CustomEvent("close", { bubbles: true, composed: true }));
+  }
+
+  private _requestClose(): void {
+    if (!this.readOnly && this._hasUnsavedChanges()) {
+      this.discardModalOpen = true;
+      return;
+    }
+    this._close();
   }
 
   private _updateEntry(index: number, patch: Partial<ScheduleEntry>): void {
@@ -725,7 +745,7 @@ export class ScheduleEditor extends LitElement {
     const currentArea = this.draft.area_id || "";
 
     return html`
-      <div class="backdrop" @click=${(e: Event) => e.target === e.currentTarget && this._close()}>
+      <div class="backdrop" @click=${(e: Event) => e.target === e.currentTarget && this._requestClose()}>
         <div class="drawer" role="dialog" aria-label="Schedule Editor">
           <div class="drawer-header">
             <div style="display:flex; align-items:center; gap:8px;">
@@ -734,7 +754,7 @@ export class ScheduleEditor extends LitElement {
                 ${this.schedule ? "Edit Schedule" : "Create Schedule"}
               </strong>
             </div>
-            <button type="button" class="btn btn-icon" @click=${this._close}>
+            <button type="button" class="btn btn-icon" @click=${this._requestClose}>
               ${renderIcon("mdi:close", 18)}
             </button>
           </div>
@@ -1263,7 +1283,7 @@ export class ScheduleEditor extends LitElement {
                 `
               : html`<span></span>`}
             <div class="footer-right">
-              <button type="button" class="btn" @click=${this._close}>Cancel</button>
+              <button type="button" class="btn" @click=${this._requestClose}>Cancel</button>
               ${!this.readOnly
                 ? html`
                     <button
@@ -1337,6 +1357,42 @@ export class ScheduleEditor extends LitElement {
               </div>
             `;
           })()
+        : ""}
+
+      ${this.discardModalOpen
+        ? html`
+            <div
+              class="rename-modal-backdrop"
+              @click=${(e: Event) =>
+                e.target === e.currentTarget && (this.discardModalOpen = false)}
+            >
+              <div class="rename-modal" role="dialog" aria-label="Discard Unsaved Changes">
+                <strong style="font-size:16px;">Discard unsaved changes?</strong>
+                <div style="font-size:13px; color:var(--cs-text-muted); line-height:1.45;">
+                  You have unsaved changes to this schedule. Closing now will discard them.
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                  <button
+                    type="button"
+                    class="btn"
+                    @click=${() => (this.discardModalOpen = false)}
+                  >
+                    Keep Editing
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-danger-solid"
+                    @click=${() => {
+                      this.discardModalOpen = false;
+                      this._close();
+                    }}
+                  >
+                    Discard Changes
+                  </button>
+                </div>
+              </div>
+            </div>
+          `
         : ""}
     `;
   }
